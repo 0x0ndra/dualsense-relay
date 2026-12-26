@@ -222,8 +222,9 @@ function render(s) {
   text("trigger", profiles[s.profile ?? s.settings.DS_TRIGGER_MODE]);
   text("motion", s.settings.DS_MOTION ? "On" : "Off");
   relayControls.render(s);
+  livePanel.render(s);
   devices(s);
-  if (!dirty && document.activeElement?.form !== form) fill(s.settings);
+  if (!dirty && !livePanel.pending && (document.activeElement?.form !== form || document.activeElement.name === "DS_RUMBLE")) fill(s.settings);
   job(s.job);
 }
 function dialog(title, description, buttons = "", busy = false) {
@@ -375,8 +376,9 @@ async function poll() {
   if (saving || polling || document.hidden) return;
   polling = true;
   try {
+    const revision = livePanel.revision;
     const data = await request({ action: "status" });
-    if (!saving) render(data);
+    if (!saving && revision === livePanel.revision) render(data);
   } catch (e) {
     $("host").classList.remove("on");
     $("error").hidden = false;
@@ -449,8 +451,9 @@ document.addEventListener("click", (e) => {
   }
   confirmAction(action, value);
 });
-form.oninput = () => {
-  dirty = true;
+form.oninput = (e) => {
+  if (e.target.name === "DS_RUMBLE") livePanel.preview();
+  else dirty = true;
   refreshForm();
 };
 form.onsubmit = (e) => {
@@ -460,6 +463,11 @@ form.onsubmit = (e) => {
   for (const name in defaults) {
     const el = form.elements[name];
     values[name] = Number(el.type === "checkbox" ? el.checked : el.value);
+  }
+  if (livePanel.pending) return;
+  if (Object.keys(values).every((key)=>values[key]===state.settings[key])) {
+    dirty = false;
+    return toast("All changes are saved.");
   }
   confirmAction("save", values);
 };

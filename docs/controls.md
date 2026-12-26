@@ -42,7 +42,7 @@ Red takes priority when the battery is low. Player indicators follow standard pl
 
 ## Configuration
 
-Use **Settings** for normal adjustments. Saving restarts the running bridge. For manual edits use `sudoedit "$(readlink -f /etc/switch-pad.env)"` and restart the service when there is no active game. Use plain, unquoted `NAME=value` lines. Keep this file private.
+Use **Settings** for normal adjustments. Release the vibration slider to save immediately. The bridge picks up the new gain without dropping either Bluetooth link. Other changes still require Save and restart the running bridge. For manual edits use `sudoedit "$(readlink -f /etc/switch-pad.env)"` and restart the service when there is no active game. Use plain, unquoted `NAME=value` lines. Keep this file private.
 
 | Setting | Default | Meaning |
 | --- | ---: | --- |
@@ -68,6 +68,8 @@ Use **Settings** for normal adjustments. Saving restarts the running bridge. For
 For manual configuration the action IDs are 0 Capture, 1 L3, 2 R3, 3 Minus, 4 Plus, 5 L, 6 R, 7 ZL, 8 ZR, 9 A, 10 B, 11 X, 12 Y, 13 Home and 14 Off.
 
 ## Measure before tuning
+
+**Overview → Button latency on Pi** shows the last 64 button changes in this session. The blue bar on the right is the newest. Timing begins when the bridge reads an input report and ends when its corresponding output is accepted by the Bluetooth socket. The median is the midpoint. The 95th percentile is the time that at least 95 percent of the samples met or beat. This excludes radio transmission, console processing and the display. Changes in stick position alone do not add samples.
 
 **Devices → Button queue** shows how long button changes waited on the Pi before a successful Bluetooth socket send. The bridge reports the count, mean, maximum and dropped changes every 30 seconds. The counter tracks changes in button state, including releases. The bridge retries pending changes when the radio frees capacity, with a timer as a fallback. The 4 ms setting controls minimum report spacing. End-to-end latency also depends on radio delivery, the console and the display.
 

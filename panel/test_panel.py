@@ -1,5 +1,6 @@
 """Run with python3 -B -m unittest discover -s panel. No hardware writes."""
 
+import struct
 import unittest
 import zlib
 from email.message import Message
@@ -70,6 +71,26 @@ class Panel(unittest.TestCase):
         admin.jobs.worker("forgetConsole", NS)
         self.assertTrue(admin.jobs.info["error"])
         self.assertTrue(admin.console_key(NS).exists())
+
+    def test_live_gain(self):
+        before = admin.config()
+        for value in (0, 100, 27):
+            reply = admin.dispatch({"action": "rumble", "value": value})
+            self.assertEqual(reply["value"], value)
+            self.assertEqual(admin.config(), {**before, "DS_RUMBLE": str(value)})
+        for bad in (-1, 101, False, "99", 0.1, None):
+            with self.assertRaises(ValueError):
+                admin.dispatch({"action": "rumble", "value": bad})
+        self.assertEqual(admin.config()["DS_RUMBLE"], "27")
+        admin.command.assert_not_called()
+
+    def test_delay_ring(self):
+        path = admin.ETC / "samples"
+        self.assertIsNone(meter.button_delays(path))
+        for seq, expected in [(0, []), (1, None), (6, [0, 1, 2]), (128, list(range(64))),
+                              (132, list(range(2, 64)) + [0, 1])]:
+            path.write_bytes(struct.pack("=65I", seq, *range(64)))
+            self.assertEqual(meter.button_delays(path), expected)
 
     def test_controls_upgrade(self):
         admin.command.return_value = ""

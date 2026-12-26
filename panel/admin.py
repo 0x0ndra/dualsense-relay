@@ -12,7 +12,7 @@ import threading
 import time
 from pathlib import Path
 
-from meter import Meter
+from meter import Meter, button_delays
 from web import run
 
 ETC = Path("/etc/switch-pad")
@@ -136,7 +136,7 @@ def check_radio():
 
 
 def links():
-    output = command("hcitool", "-i", "hci0", "con")
+    output = command("hcitool", "-i", "hci0", "con", check=False)
     return {
         mac: int(handle)
         for mac, handle in re.findall(r"ACL (" + MAC + r") handle (\d+)", output)
@@ -453,6 +453,7 @@ def status():
     active = command("systemctl", "is-active", UNIT, check=False).strip() == "active"
     profile, wait = performance() if ds in connected and active else (None, None)
     data = meter.snapshot(connected.get(ds) if active else None)
+    data["buttonDelays"] = button_delays() if active else None
     return dict(
         pads=devices,
         consoles=consoles(cfg),
@@ -497,6 +498,13 @@ def dispatch(req):
         else:
             raise ValueError()
         return {"ok": True}
+    if action == "rumble":
+        value = req.get("value")
+        if type(value) is not int or not 0 <= value <= 100:
+            raise ValueError()
+        if config().get("DS_RUMBLE") != str(value):
+            update({"DS_RUMBLE": value})
+        return {"value": value}
     if action in ("select", "forgetPad"):
         if type(arg) is not str or not pad(arg):
             raise ValueError()

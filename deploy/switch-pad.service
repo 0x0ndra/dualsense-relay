@@ -5,6 +5,8 @@ After=switch-pad-bluez.service
 PartOf=switch-pad-bluez.service
 
 [Service]
+RuntimeDirectory=switch-pad-metrics
+RuntimeDirectoryMode=0700
 EnvironmentFile=/etc/switch-pad.env
 ExecStart=/opt/switch-pad/pcble2gamepad-pro-poc ${ADAPTER} /opt/switch-pad/pro-controller.xml --type pro --reconnect ${SWITCH_MAC} --source-gamepad ${GAMEPAD_MAC} --report-interval-us ${REPORT_INTERVAL_US}
 StandardInput=null

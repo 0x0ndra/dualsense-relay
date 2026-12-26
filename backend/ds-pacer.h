@@ -1,6 +1,13 @@
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdatomic.h>
+
+enum { DS_HISTORY = 64 };
+typedef struct {
+    _Atomic uint32_t sequence;
+    uint32_t us[DS_HISTORY];
+} DsTimeline;
 
 typedef struct {
     uint8_t buttons[3];
@@ -8,6 +15,7 @@ typedef struct {
 } DsEdge;
 
 typedef struct {
+    DsTimeline *timeline;
     DsEdge edges[4];
     unsigned count, overflow, busy, changes;
     bool fast_buttons;

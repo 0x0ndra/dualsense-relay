@@ -23,6 +23,7 @@ jobs:
           node --check panel/public/app.js
           node --check panel/public/map.js
           node --check panel/public/shortcuts.js
+          node --check panel/public/live.js
           /usr/bin/python3 -B -m unittest discover -s panel -v
           /usr/bin/python3 -B -m unittest discover -s tools -v
           dbus-run-session -- /usr/bin/python3 -B panel/check_agent.py

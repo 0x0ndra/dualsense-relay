@@ -157,7 +157,7 @@
   }
   .map-zones {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 6px;
     justify-items: center;
     margin: 12px 0;
@@ -171,13 +171,13 @@
     font-size: 12px;
   }
   .map-zones b {
-    grid-column: span 2;
+    grid-column: 1 / -1;
   }
   .map-zones .map-arrow {
     display: none;
   }
   .map-zones a {
-    grid-column: span 2;
+    grid-column: 1 / -1;
     padding: 4px;
   }
 }

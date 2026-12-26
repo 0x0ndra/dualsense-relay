@@ -9,7 +9,7 @@ Relay is experimental software for a trusted home setup. Use the latest main bra
 - **Network access.** The dashboard relies on a root-owned Unix socket and Tailscale Serve supplying trusted forwarded headers. It checks the configured hostname and client IP. API calls require the expected Origin, JSON and a custom header. Do not use Funnel, a public proxy or an open TCP listener. Restrict access in your tailnet as well.
 - **Delegation.** Any user or process with access to an approved client could control the bridge. Only the original admin client can allow other devices. Remove stale addresses when a device changes owners or leaves the tailnet.
 - **Pairing.** Use a trusted physical environment. A nearby peer can attempt to pair while the console pairing window is open. Verify the console prompt. The underlying backend may write keys before confirmation. Cancelling cannot guarantee recovery of a replaced bond.
-- **Telemetry.** The timing sampler has raw Bluetooth access while collecting data. It reports interval summaries and battery state. The dashboard also displays device identifiers. Local journal entries and Bluetooth captures can contain sensitive data.
+- **Telemetry.** The timing sampler has raw Bluetooth access while collecting data. It reports interval summaries and battery state. The bridge keeps the last 64 button processing times in a private runtime directory under /run. The ring stores durations only and is removed when the service stops. The dashboard also displays device identifiers. Local journal entries and Bluetooth captures can contain sensitive data.
 
 ## Reporting
 

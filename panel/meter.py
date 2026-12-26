@@ -85,3 +85,28 @@ class Meter:
                     if stamp - first >= 250000:
                         self.samples.append(round((stamp - first) / count / 1000, 2))
                         first, count = stamp, 0
+
+
+def button_delays(path="/run/switch-pad-metrics/buttons"):
+    """Read the current session's last 64 successful button sends, oldest first."""
+    layout = struct.Struct("=65I")
+    try:
+        with open(path, "rb", buffering=0) as source:
+            for _ in range(3):
+                source.seek(0)
+                data = source.read(layout.size)
+                if len(data) != layout.size:
+                    return None
+                seq, *values = layout.unpack(data)
+                if seq & 1:
+                    continue
+                source.seek(0)
+                if data == source.read(layout.size):
+                    count = seq // 2
+                    if count <= 64:
+                        return values[:count]
+                    first = count % 64
+                    return values[first:] + values[:first]
+    except OSError:
+        pass
+    return None

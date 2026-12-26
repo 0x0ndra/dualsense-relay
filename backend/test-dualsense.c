@@ -2,6 +2,7 @@
 #include "ds-source.h"
 #include "ds-wire.h"
 #include <string.h>
+#include <glib/gstdio.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -159,6 +160,15 @@ static void pacing(void) {
 
 static void no_log(const char *event, const char *detail) { (void)event; (void)detail; }
 
+static void save_gain(const char *dir, const char *contents) {
+    g_autofree char *draft = g_build_filename(dir, "pending", NULL);
+    g_autofree char *dest = g_build_filename(dir, "bridge.env", NULL);
+    g_assert_true(g_file_set_contents(draft, contents, -1, NULL));
+    g_assert_cmpint(g_rename(draft, dest), ==, 0);
+    for (int i = 0; i < 10 && g_main_context_pending(NULL); ++i)
+        g_main_context_iteration(NULL, FALSE);
+}
+
 static void loopback(void) {
     int control[2], data[2];
     const char *addr = "01:02:03:04:05:06";
@@ -186,6 +196,27 @@ static void loopback(void) {
     g_assert_cmpint(recv(data[1],out,79,MSG_DONTWAIT), ==, 79);
     g_assert_cmpint(out[6], >, 0);
     g_assert_cmpint(out[47], ==, 4);
+    g_autofree char *dir = g_dir_make_tmp("relay-XXXXXX", NULL);
+    g_autofree char *dest = g_build_filename(dir, "bridge.env", NULL);
+    g_assert_true(ds_source_watch_gain(dir));
+    save_gain(dir, "DS_RUMBLE=0\n");
+    ds_source_update(now+30000);
+    g_assert_cmpint(recv(data[1],out,79,MSG_DONTWAIT), ==, 79);
+    g_assert_cmpint(out[6], ==, 0);
+    save_gain(dir, "DS_RUMBLE=100\n");
+    ds_source_feedback(rumble, sizeof(rumble));
+    ds_source_update(now+60000);
+    g_assert_cmpint(recv(data[1],out,79,MSG_DONTWAIT), ==, 79);
+    guint full = out[6];
+    g_assert_cmpuint(full, >, 0);
+    save_gain(dir, "DS_RUMBLE=50\n");
+    save_gain(dir, "DS_RUMBLE=101\n");
+    ds_source_feedback(rumble, sizeof(rumble));
+    ds_source_update(now+90000);
+    g_assert_cmpint(recv(data[1],out,79,MSG_DONTWAIT), ==, 79);
+    g_assert_cmpuint(out[6], ==, full / 2);
+    g_unlink(dest);
+    g_rmdir(dir);
     ds_source_update(now+200000);
     g_assert_cmpint(recv(data[1],out,79,MSG_DONTWAIT), ==, 79);
     g_assert_cmpint(out[6], ==, 0);
@@ -370,6 +401,23 @@ static void trigger_point(void) {
     g_assert_cmphex(simple.buttons[2],==,2);
 }
 
+static void timeline(void) {
+    DsTimeline h = {0};
+    DsPacer p = {.timeline=&h};
+    uint8_t buttons[3] = {0};
+    ds_sent(&p, 5);
+    ds_change(&p, NULL, true, 10);
+    ds_sent(&p, 20);
+    g_assert_cmpuint(h.sequence, ==, 0);
+    for (int i = 1; i <= 70; i++) {
+        ds_change(&p, buttons, false, i*1000);
+        ds_sent(&p, i*1000+i);
+    }
+    g_assert_cmpuint(h.sequence, ==, 140);
+    g_assert_cmpuint(h.us[5], ==, 70);
+    g_assert_cmpuint(h.us[6], ==, 7);
+}
+
 static void button_priority(void) {
     DsPacer p={.fast_buttons=true};
     uint8_t buttons[3]={8};
@@ -419,5 +467,6 @@ int main(int argc, char **argv) {
     g_test_add_func("/ds/shortcuts",shortcuts);
     g_test_add_func("/ds/trigger-point",trigger_point);
     g_test_add_func("/ds/button-priority",button_priority);
+    g_test_add_func("/ds/timeline",timeline);
     return g_test_run();
 }

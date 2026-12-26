@@ -28,7 +28,7 @@
   </defs>
   <path d="M189 444 Q221 460 244 409 L281 343 Q302 318 354 317 H546 Q598 318 619 343 L656 409 Q679 460 711 444 L620 102 H280Z" fill="url(#plate)" stroke="#111317" stroke-width="4"/>
   <use href="#left"/><use href="#left" transform="translate(900 0) scale(-1 1)"/>
-  <path d="M339 103 L361 192 Q365 210 387 210 H513 Q535 210 539 192 L561 103" stroke="#bdfa6a" stroke-width="7"/>
+  <path d="M339 103 L361 192 Q365 210 387 210 H513 Q535 210 539 192 L561 103" stroke="#619cfb" stroke-width="7"/>
   <path d="M339 95 Q450 81 561 95 L535 185 Q531 201 514 201 H386 Q369 201 365 185Z" fill="url(#shell)" stroke="#f7fcff" stroke-width="2"/>
   <g transform="translate(265 204)">
     <use href="#dir"/><use href="#dir" transform="rotate(90)"/><use href="#dir" transform="rotate(180)"/><use href="#dir" transform="rotate(270)"/>
@@ -42,6 +42,9 @@
   </g>
   <use href="#stick" x="359" y="267"/><use href="#stick" x="541" y="267"/>
   <path d="M424 225h52M429 232h42M434 239h32" stroke="#090a0d" stroke-dasharray="3 7" stroke-width="3"/>
-  <path d="M432 282l14-28h7l-14 28zm12 0 14-28h4q11 6-2 17l5 11h-8l-5-12q12-9 10-10l-12 22Z" fill="#c0f668"/>
+  <g transform="translate(428 251)" fill="#12151a" stroke="#42464e" stroke-width=".7">
+    <path d="M16 1l13 3.8C37 7.3 38 11 38 15c0 5.2-3.1 7.1-9 5V10c0-2.6-.7-3.8-2.2-4.1-1.6-.5-2.1.5-2.1 2.5V34L16 31Z"/>
+    <path d="M14 18 4 21.5c-6 2.2-5 5.4 1 7.2 3 .9 6.4 1.6 9 1.6v-4.1l-3.9-.3c-2.1-.6-1.9-1.2-.5-1.7L14 22.6Zm12 5.8c4.5-1.9 9.3-2.7 14.8-1 5 1.5 5 4.3.8 5.8L26 34.2v-4.3l10.3-3.6c2.1-.8-.9-1.7-3.1-1L26 27.8Z"/>
+  </g>
   <rect x="436" y="294" width="28" height="7" rx="3.5" fill="#737882" stroke="#121317"/>
 </svg>

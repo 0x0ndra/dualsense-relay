@@ -13,6 +13,7 @@ gboolean ds_source_configure(const char *mac, ProState *state, gint64 *release_a
 gboolean ds_source_enabled(void);
 void ds_source_set_hooks(DsSourceHook ready, DsSourceHook closed);
 gboolean ds_source_take(int index, int client, const char *address);
+gboolean ds_source_watch_gain(const char *directory);
 gboolean ds_source_listen(const bdaddr_t *local, int mgmt_index);
 size_t ds_source_link_key(const char *adapter, uint8_t out[DS_SOURCE_LINK_KEY_SIZE]);
 void ds_source_throttle(void);

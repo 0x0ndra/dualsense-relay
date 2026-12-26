@@ -10,6 +10,9 @@
 #include <glib/gstdio.h>
 #include <stdio.h>
 #include <string.h>
+#include <fcntl.h>
+#include <sys/inotify.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -52,6 +55,84 @@ static gboolean vibrating;
 static unsigned active_rumble, feedback_sent, extended_reports;
 static gint64 confirm_until;
 static int confirm;
+
+/* A short, anonymous history for the dashboard. systemd owns the private
+ * directory in /run. The hot path writes only durations, never input data. */
+static DsTimeline *timeline;
+static guint gain_watch;
+static int gain_fd = -1;
+
+static void start_timeline(void) {
+    int fd = open("/run/switch-pad-metrics/buttons", O_RDWR | O_CREAT | O_EXCL |
+                  O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0) return;
+    if (ftruncate(fd, sizeof(*timeline)) == 0) {
+        void *mapping = mmap(NULL, sizeof(*timeline), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        if (mapping != MAP_FAILED) {
+            timeline = mapping;
+            memset(timeline, 0, sizeof(*timeline));
+            ds_pacer.timeline = timeline;
+        }
+    }
+    close(fd);
+}
+
+/* Read just the gain from the root-owned panel config after an atomic save.
+ * No disk polling, subprocess or new radio connection. */
+static void read_gain(const char *path) {
+    g_autofree char *data = NULL;
+    if (!g_file_get_contents(path, &data, NULL, NULL)) return;
+    g_auto(GStrv) lines = g_strsplit(data, "\n", -1);
+    guint64 value = 0;
+    gboolean valid = FALSE;
+    for (int i = 0; lines[i]; i++) {
+        if (g_str_has_prefix(lines[i], "DS_RUMBLE="))
+            valid = g_ascii_string_to_unsigned(lines[i] + strlen("DS_RUMBLE="),
+                                               10, 0, 100, &value, NULL);
+    }
+    if (!valid || (int)value == gain) return;
+    gain = (int)value;
+    /* Discard the previous gain's latched motor peaks, especially on mute. */
+    effects.high = effects.low = peak_high = peak_low = 0;
+    confirm_until = rumble_until = 0;
+    dirty = TRUE;
+    g_autofree char *detail = g_strdup_printf("percent=%d", gain);
+    log_event("source_gain", detail);
+}
+
+static gboolean gain_changed(gint fd, GIOCondition condition, gpointer user) {
+    if (condition & (G_IO_ERR | G_IO_HUP | G_IO_NVAL)) {
+        gain_watch = 0;
+        return G_SOURCE_REMOVE;
+    }
+    _Alignas(struct inotify_event) char buffer[4096];
+    ssize_t n = read(fd, buffer, sizeof(buffer));
+    for (ssize_t i = 0; i < n;) {
+        const struct inotify_event *e = (const struct inotify_event *)(buffer+i);
+        if ((e->mask & IN_Q_OVERFLOW) || (e->len && !strcmp(e->name, "bridge.env"))) {
+            read_gain(user);
+            break;
+        }
+        i += sizeof(*e) + e->len;
+    }
+    return G_SOURCE_CONTINUE;
+}
+
+gboolean ds_source_watch_gain(const char *directory) {
+    if (gain_fd >= 0) return FALSE;
+    gain_fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    if (gain_fd < 0) return FALSE;
+    if (inotify_add_watch(gain_fd, directory, IN_MOVED_TO | IN_CLOSE_WRITE) < 0) {
+        close(gain_fd);
+        gain_fd = -1;
+        return FALSE;
+    }
+    char *path = g_build_filename(directory, "bridge.env", NULL);
+    gain_watch = g_unix_fd_add_full(G_PRIORITY_DEFAULT, gain_fd, G_IO_IN,
+                                    gain_changed, path, g_free);
+    read_gain(path);
+    return TRUE;
+}
 
 static int setting(const char *name, int fallback, int min, int max) {
     int n = link_tune_setting(name, fallback);
@@ -164,7 +245,7 @@ static void neutral(void) {
     for (int i = 0; i < 4; i++) state->sticks[i] = axes[i].center;
 }
 
-static gboolean apply(const uint8_t *sticks, const uint8_t *b) {
+static gboolean apply(const uint8_t *sticks, const uint8_t *b, gint64 received_at) {
     static const uint8_t hats[9] = {0x02, 0x06, 0x04, 0x05, 0x01, 0x09, 0x08, 0x0a, 0x00};
     uint8_t hat = b[0] & 0x0f;
     uint8_t right = 0, shared = 0, left = hats[hat > 8 ? 8 : hat];
@@ -201,7 +282,7 @@ static gboolean apply(const uint8_t *sticks, const uint8_t *b) {
     gboolean moved = memcmp(sticks_before, state->sticks, sizeof(sticks_before)) != 0;
     if (buttons || moved) {
         last_change = g_get_monotonic_time();
-        if (on_change) ds_change(&ds_pacer, buttons ? state->buttons : NULL, moved, last_change);
+        if (on_change) ds_change(&ds_pacer, buttons ? state->buttons : NULL, moved, received_at);
     }
     return buttons || moved;
 }
@@ -261,6 +342,7 @@ static gboolean idle_check(gpointer unused) {
 }
 
 static gboolean process_input(const uint8_t *packet, size_t size) {
+    const gint64 received_at = g_get_monotonic_time();
     DsInput input;
     if (!ds_decode(packet, size, &input)) {
         invalid_reports++;
@@ -290,7 +372,7 @@ static gboolean process_input(const uint8_t *packet, size_t size) {
         }
     }
     if (enhanced) ds_controls(&controls, &input);
-    return apply(input.sticks, input.buttons);
+    return apply(input.sticks, input.buttons, received_at);
 }
 
 static gboolean receive(gint fd, GIOCondition cond, gpointer user) {
@@ -415,6 +497,9 @@ static gboolean set_connectable(int mgmt_index) {
 gboolean ds_source_listen(const bdaddr_t *local, int mgmt_index) {
     if (!ds_source_enabled()) return TRUE;
     adapter_index = mgmt_index;
+    start_timeline();
+    if (!ds_source_watch_gain("/etc/switch-pad") && !access("/etc/switch-pad", F_OK))
+        log_event("source_gain_error", "Live gain updates unavailable");
     for (int i = 0; i < 2; i++) {
         struct sockaddr_l2 address = {.l2_family = AF_BLUETOOTH, .l2_psm = htobs(i ? 19 : 17)};
         bacpy(&address.l2_bdaddr, local);
@@ -467,6 +552,13 @@ size_t ds_source_link_key(const char *adapter, uint8_t out[DS_SOURCE_LINK_KEY_SI
 
 void ds_source_close(void) {
     if (!ds_source_enabled()) return;
+    if (gain_watch) g_source_remove(gain_watch);
+    gain_watch = 0;
+    if (gain_fd >= 0) close(gain_fd);
+    gain_fd = -1;
+    if (timeline) munmap(timeline, sizeof(*timeline));
+    timeline = NULL;
+    ds_pacer.timeline = NULL;
     on_closed = NULL;
     drop();
     for (int i = 0; i < 2; i++)

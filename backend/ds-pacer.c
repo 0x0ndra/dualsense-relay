@@ -28,6 +28,12 @@ void ds_sent(DsPacer *p, int64_t now) {
     int64_t start = p->stick_at;
     if (p->count) {
         int64_t wait = now - p->edges[0].at;
+        /* Only successful sends reach here. Odd sequence = write in progress. */
+        if (p->timeline) {
+            uint32_t seq = atomic_fetch_add(&p->timeline->sequence, 1);
+            p->timeline->us[(seq / 2) % DS_HISTORY] = wait > UINT32_MAX ? UINT32_MAX : (uint32_t)wait;
+            atomic_store(&p->timeline->sequence, seq + 2);
+        }
         p->button_count++;
         p->button_total += wait;
         if (wait > p->button_max) p->button_max = wait;

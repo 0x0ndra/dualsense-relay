@@ -10,14 +10,14 @@ Use a wireless DualSense on a Nintendo Switch 2 with a Raspberry Pi 5. The Pi ha
 
 ![Relay dashboard with a wireless gamepad illustration, an input timing chart, console status and feedback settings](docs/dashboard.png)
 
-*Dashboard preview with simulated data. The graph measures the spacing of reports arriving at the Pi. End-to-end game latency requires a separate measurement.*
+*Dashboard preview with simulated data. The graphs show report spacing and time spent processing button changes on the Pi. End-to-end game latency requires a separate measurement.*
 
 ## What it does
 
 - **Look up any button.** Open the [interactive button map](docs/controls.md#button-map) and select either controller to see the matching input. You can also display Switch labels on the DualSense.
-- **Set two shortcuts.** Click the left or right third of the touchpad for L3 or R3. Pick other actions in Settings, adjust trigger activation and check button queue times in Devices.
+- **Set two shortcuts.** Click the left or right third of the touchpad for L3 or R3. Pick other actions in Settings, adjust trigger activation and see button latency on the Pi in Overview.
 - **Play without the dashboard.** Wake the console and press PS. Hold mute for two seconds to disconnect. The default idle timeout is ten minutes.
-- **Feel game feedback.** The bridge translates rumble intensity, drives the player LEDs, and generates four local trigger profiles. Tap mute to switch profiles.
+- **Feel game feedback.** The bridge translates rumble intensity, drives the player LEDs, and generates four local trigger profiles. Tap mute to switch profiles. Adjust vibration in the dashboard while playing.
 - **Use motion controls.** Relay translates gyro and accelerometer data when a game requests motion input.
 - **Manage pairing privately.** Pair, select and forget devices, tune feedback and view battery status in a self-hosted dashboard. The web processes exit when idle.
 
