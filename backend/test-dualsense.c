@@ -1,0 +1,295 @@
+#include "link-tune.h"
+#include "ds-source.h"
+#include "ds-wire.h"
+#include <string.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+/* Synthetic Bluetooth report with CRC independently calculated with zlib. */
+static const uint8_t sample[79] = {
+    0xa1,0x31,0,128,128,128,128,0,0,0,8,0,4,
+    [18]=160,0,0x40,1,0x20,0xfe,100,0,0,32,0xd4,0xfe,
+    [55]=7, [75]=0x2f,0x31,0xa6,0x81
+};
+
+static void decode(void) {
+    DsInput in;
+    for (unsigned i = 0; i < sizeof(sample); ++i) g_assert_false(ds_decode(sample, i, &in));
+    g_assert_true(ds_decode(sample, sizeof(sample), &in));
+    g_assert_true(in.extended && in.mute);
+    g_assert_cmphex(in.battery, ==, 0x60);
+    g_assert_cmpint(in.motion[0], ==, 150);
+    g_assert_cmpint(in.motion[1], ==, -50);
+    g_assert_cmpint(in.motion[2], ==, 4096);
+    g_assert_cmpint(in.motion[3], ==, 428);
+    g_assert_cmpint(in.motion[4], ==, -142);
+    g_assert_cmpint(in.motion[5], ==, 285);
+    uint8_t corrupt[79];
+    memcpy(corrupt, sample, sizeof(sample));
+    corrupt[10] ^= 0x10;
+    g_assert_false(ds_decode(corrupt, sizeof(corrupt), &in));
+}
+
+static void motion(void) {
+    DsMotion h = {0};
+    DsInput in;
+    g_assert_true(ds_decode(sample, sizeof(sample), &in));
+    for (int i = 1; i <= 12; ++i) {
+        in.motion[0] = i;
+        ds_record(&h, &in, 5000*i);
+    }
+    uint8_t out[50] = {0xa1,0x30};
+    ds_stream(&h, out, true, 60000, 45000);
+    g_assert_cmphex(out[3], ==, 0x60);
+    g_assert_cmphex(out[14], ==, 10);
+    g_assert_cmphex(out[26], ==, 11);
+    g_assert_cmphex(out[38], ==, 12);
+    g_assert_cmphex(out[43], ==, 0x10);
+    memset(out+14, 0, 36);
+    ds_stream(&h, out, true, 95000, 80000);
+    g_assert_cmphex(out[14], ==, 0);
+    out[1] = 0x21;
+    out[14] = 0x90;
+    ds_stream(&h, out, true, 60000, 45000);
+    g_assert_cmphex(out[14], ==, 0x90);
+    ProState state = {.type=CONTROLLER_PRO, .source_motion=true};
+    const uint8_t read_spi[17] = {0xa2,1,[11]=0x10,0x20,0x60,0,0,24};
+    g_assert_true(pro_reply(&state, read_spi, sizeof(read_spi), 0, out));
+    g_assert_cmphex(out[28], ==, 0x40);
+    g_assert_cmphex(out[39], ==, 0x3b);
+    g_assert_cmphex(out[40], ==, 0x34);
+}
+
+static void effects(void) {
+    DsEffects fx = {.profile=DS_REACTIVE, .strength=2, .lights=3};
+    uint8_t rumble[] = {0xa2,0x10,0,0,0xc9,0x40,0x40,0,1,0x40,0x72};
+    uint8_t out[79];
+    g_assert_false(ds_rumble(rumble, 10, 100, &fx));
+    g_assert_true(ds_rumble(rumble, sizeof(rumble), 100, &fx));
+    ds_encode(&fx, 3, false, out);
+    g_assert_cmphex(out[6], ==, 255);
+    g_assert_cmphex(out[7], ==, 255);
+    g_assert_cmphex(out[14], ==, 0x21);
+    g_assert_cmphex(out[25], ==, 0x21);
+    g_assert_cmphex(out[47], ==, 10);
+    const uint8_t crc[] = {0x98,0x96,0x9d,0x36};
+    g_assert_cmpmem(out+75, 4, crc, 4);
+    rumble[4] = 1;
+    rumble[10] = 0x40;
+    g_assert_true(ds_rumble(rumble, sizeof(rumble), 100, &fx));
+    g_assert_cmpint(fx.high + fx.low, ==, 0);
+    fx.profile = DS_CLICK;
+    ds_encode(&fx, 16, false, out);
+    g_assert_cmphex(out[2], ==, 0);
+    g_assert_cmphex(out[14], ==, 0x25);
+    fx.profile = DS_OFF;
+    ds_encode(&fx, 17, true, out);
+    g_assert_cmphex(out[14], ==, 5);
+    g_assert_cmphex(out[25], ==, 5);
+    g_assert_cmphex(out[5], ==, 8);
+}
+
+static void window(void) {
+    LinkWindow w = {.handle=13,.limit=2};
+    link_window_sent(&w, 1000);
+    g_assert_true(link_window_ready(&w, FALSE, 8000));
+    link_window_sent(&w, 8000);
+    g_assert_false(link_window_ready(&w, FALSE, 15000));
+    g_assert_false(link_window_ready(&w, FALSE, 16000));
+    g_assert_cmpuint(w.delayed, ==, 1);
+    g_assert_true(link_window_ready(&w, TRUE, 17000));
+    link_window_sent(&w, 17000);
+    g_assert_false(link_window_ready(&w, TRUE, 18000));
+    uint8_t other[] = {4,0x13,5,1,11,0,2,0};
+    uint8_t both[] = {4,0x13,9,2,11,0,5,0,13,0,2,0};
+    link_window_event(&w, other, sizeof(other), 19000);
+    for (unsigned i=0; i<sizeof(both); ++i) link_window_event(&w,both,i,19500);
+    g_assert_cmpuint(w.outstanding, ==, 3);
+    int pair[2];
+    g_assert_cmpint(socketpair(AF_UNIX,SOCK_SEQPACKET,0,pair), ==, 0);
+    g_assert_cmpint(write(pair[0],both,sizeof(both)), ==, sizeof(both));
+    g_assert_true(link_window_poll(&w,pair[1],20000));
+    g_assert_cmpuint(w.outstanding, ==, 1);
+    g_assert_cmpuint(w.completed, ==, 2);
+    link_window_sent(&w, 23000);
+    g_assert_false(link_window_ready(&w, FALSE, 79999));
+    g_assert_true(link_window_ready(&w, FALSE, 80000));
+    link_window_sent(&w, 80000);
+    g_assert_false(link_window_ready(&w, FALSE, 81000));
+    g_assert_cmpuint(w.recovered, ==, 1);
+    g_assert_cmpuint(w.outstanding, ==, 3);
+    link_window_event(&w,both,sizeof(both),81500);
+    g_assert_cmpuint(w.outstanding, ==, 1);
+    both[10]=8;
+    link_window_event(&w,both,sizeof(both),82000);
+    g_assert_cmpuint(w.outstanding, ==, 0);
+    close(pair[0]);
+    g_assert_false(link_window_poll(&w,pair[1],83000));
+    close(pair[1]);
+    w.limit=0;
+    for (int i=0; i<10; ++i) link_window_sent(&w,90000);
+    g_assert_true(link_window_ready(&w,FALSE,90000));
+    g_assert_cmpuint(w.outstanding, ==, 0);
+}
+
+static void pacing(void) {
+    DsPacer p = {0};
+    uint8_t pressed[3] = {4}, released[3] = {0};
+    ds_sent(&p, 10000);
+    g_assert_false(ds_due(&p, 24999, 15000, 6000));
+    g_assert_true(ds_due(&p, 25000, 15000, 6000));
+    ds_change(&p, pressed, false, 11000);
+    ds_change(&p, released, false, 12500);
+    g_assert_false(ds_due(&p, 15999, 15000, 6000));
+    g_assert_true(ds_due(&p, 16000, 15000, 6000));
+    g_assert_false(ds_due(&p, 16000, 15000, 0));
+    g_assert_cmphex(p.edges[0].buttons[0], ==, 4);
+    ds_sent(&p, 16000);
+    g_assert_cmphex(p.edges[0].buttons[0], ==, 0);
+    g_assert_true(ds_due(&p, 22000, 15000, 6000));
+    ds_sent(&p, 22000);
+    g_assert_cmpint(p.count, ==, 0);
+    g_assert_cmpint(p.max_us, ==, 9500);
+    ds_change(&p, NULL, true, 29000);
+    g_assert_true(ds_due(&p, 29000, 15000, 6000));
+    for (int i=0; i<5; ++i) ds_change(&p, pressed, false, 30000+i);
+    g_assert_cmpuint(p.overflow, ==, 4);
+    g_assert_cmpuint(p.count, ==, 1);
+}
+
+static void no_log(const char *event, const char *detail) { (void)event; (void)detail; }
+
+static void loopback(void) {
+    int control[2], data[2];
+    const char *addr = "01:02:03:04:05:06";
+    g_assert_cmpint(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, control), ==, 0);
+    g_assert_cmpint(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, data), ==, 0);
+    ProState state = {.vibration=true, .lights=1};
+    gint64 release = 1;
+    g_assert_true(ds_source_configure(addr, &state, &release, no_log));
+    g_assert_true(ds_source_take(0,control[0],addr));
+    g_assert_true(ds_source_take(1,data[0],addr));
+    uint8_t simple[] = {0xa1,1,255,0,0,255,0x28,0,0,0,0};
+    g_assert_cmpint(write(data[1], simple, sizeof(simple)), ==, sizeof(simple));
+    g_assert_true(g_main_context_iteration(NULL, FALSE));
+    g_assert_cmpint(state.buttons[0], ==, 4);
+    g_assert_cmpint(state.sticks[0], ==, 3625);
+    g_assert_cmpint(state.sticks[1], ==, 3499);
+    g_assert_cmpint(state.sticks[2], ==, 548);
+    g_assert_cmpint(state.sticks[3], ==, 482);
+    g_assert_cmpint(release, ==, 0);
+    uint8_t out[79];
+    const uint8_t rumble[] = {0xa2,0x10,0,0,0xc8,0,0,0,0,0,0};
+    ds_source_feedback(rumble, sizeof(rumble));
+    gint64 now = g_get_monotonic_time();
+    ds_source_update(now);
+    g_assert_cmpint(recv(data[1],out,79,MSG_DONTWAIT), ==, 79);
+    g_assert_cmpint(out[6], >, 0);
+    g_assert_cmpint(out[47], ==, 4);
+    ds_source_update(now+200000);
+    g_assert_cmpint(recv(data[1],out,79,MSG_DONTWAIT), ==, 79);
+    g_assert_cmpint(out[6], ==, 0);
+    ds_source_close();
+    g_assert_cmpint(recv(data[1],out,79,MSG_DONTWAIT), ==, 79);
+    g_assert_cmpint(out[14], ==, 5);
+    g_assert_cmpint(state.buttons[0], ==, 0);
+    close(control[1]);
+    close(data[1]);
+}
+
+static unsigned dispatches;
+
+static void dispatched(void) { ++dispatches; }
+
+static void shared_radio(void) {
+    int control[2], data[2];
+    const char *addr = "01:02:03:04:05:06";
+    g_assert_cmpint(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, control), ==, 0);
+    g_assert_cmpint(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, data), ==, 0);
+    ProState state = {.vibration=true};
+    gint64 release = 0;
+    g_assert_true(ds_source_configure(addr, &state, &release, no_log));
+    g_assert_true(ds_source_take(0,control[0],addr));
+    g_assert_true(ds_source_take(1,data[0],addr));
+    ds_source_set_change_hook(dispatched);
+    uint8_t input[] = {0xa1,1,128,128,128,128,8,0,0,0,0};
+    for (int i = 0; i < 3; ++i) {
+        input[2] = 155 + i * 50;
+        input[6] = i == 1 ? 0x28 : 0x08;
+        g_assert_cmpint(write(data[1], input, sizeof(input)), ==, sizeof(input));
+    }
+    g_assert_true(g_main_context_iteration(NULL, FALSE));
+    g_assert_cmpuint(dispatches, ==, 1);
+    g_assert_cmpint(state.sticks[0], ==, 3625);
+    g_assert_cmpuint(ds_pacer.count, ==, 2);
+    g_assert_cmpint(ds_pacer.edges[0].buttons[0], ==, 4);
+    g_assert_cmpint(ds_pacer.edges[1].buttons[0], ==, 0);
+
+    uint8_t out[79];
+    gint64 now = g_get_monotonic_time();
+    ds_source_update(now);
+    g_assert_cmpint(recv(data[1],out,79,MSG_DONTWAIT), ==, 79);
+    uint8_t pulse[] = {0xa2,0x10,0,0,0xc8,0,0,0,0,0,0};
+    ds_source_feedback(pulse, sizeof(pulse));
+    pulse[4] = 0;
+    ds_source_feedback(pulse, sizeof(pulse));
+    ds_source_update(now + 14999);
+    g_assert_cmpint(recv(data[1],out,79,MSG_DONTWAIT), ==, -1);
+    ds_source_update(now + 15000);
+    g_assert_cmpint(recv(data[1],out,79,MSG_DONTWAIT), ==, 79);
+    g_assert_cmpint(out[6], >, 0);
+    ds_source_update(now + 30000);
+    g_assert_cmpint(recv(data[1],out,79,MSG_DONTWAIT), ==, 79);
+    g_assert_cmpint(out[6], ==, 0);
+    g_assert_cmpint(write(data[1],sample,sizeof(sample)), ==, sizeof(sample));
+    g_assert_true(g_main_context_iteration(NULL, FALSE));
+    uint8_t released[79];
+    memcpy(released, sample, sizeof(sample));
+    released[12] = 0;
+    const uint8_t crc[] = {0x1e,0x9c,0x1a,0x18};
+    memcpy(released+75, crc, sizeof(crc));
+    g_assert_cmpint(write(data[1],released,sizeof(released)), ==, sizeof(released));
+    g_assert_true(g_main_context_iteration(NULL, FALSE));
+    ds_source_update(now + 45000);
+    g_assert_cmpint(recv(data[1],out,79,MSG_DONTWAIT), ==, 79);
+    g_assert_cmpint(out[7], >, 0);
+    g_assert_cmpint(out[14], ==, 0x25);
+    ds_source_update(now + 180000);
+    g_assert_cmpint(recv(data[1],out,79,MSG_DONTWAIT), ==, 79);
+    g_assert_cmpint(out[7], ==, 0);
+    ds_source_set_change_hook(NULL);
+    ds_source_close();
+    close(data[1]);
+    close(control[1]);
+}
+
+static void gestures(void) {
+    int64_t since = 0;
+    g_assert_cmpint(ds_mute_action(&since,false,10), ==, DS_NONE);
+    g_assert_cmpint(ds_mute_action(&since,true,100), ==, DS_NONE);
+    g_assert_cmpint(ds_mute_action(&since,false,50000), ==, DS_NEXT_PROFILE);
+    g_assert_cmpint(ds_mute_action(&since,false,51000), ==, DS_NONE);
+    g_assert_cmpint(ds_mute_action(&since,true,100000), ==, DS_NONE);
+    g_assert_cmpint(ds_mute_action(&since,true,2099999), ==, DS_NONE);
+    g_assert_cmpint(ds_mute_action(&since,true,2100000), ==, DS_STANDBY);
+    g_assert_cmpint(ds_mute_action(&since,false,2150000), ==, DS_NONE);
+}
+
+int main(int argc, char **argv) {
+    g_test_init(&argc, &argv, NULL);
+    g_setenv("DS_ENHANCED","1",TRUE);
+    g_setenv("DS_CONFIRM","1",TRUE);
+    g_setenv("DS_TRIGGER_MODE","2",TRUE);
+    g_setenv("DS_TRIGGER_FORCE","2",TRUE);
+    g_setenv("DS_RUMBLE","85",TRUE);
+    g_setenv("DS_FEEDBACK_INTERVAL_US","15000",TRUE);
+    g_test_add_func("/ds/decode",decode);
+    g_test_add_func("/ds/motion",motion);
+    g_test_add_func("/ds/effects",effects);
+    g_test_add_func("/ds/pacing",pacing);
+    g_test_add_func("/ds/loopback",loopback);
+    g_test_add_func("/ds/shared-radio",shared_radio);
+    g_test_add_func("/ds/window",window);
+    g_test_add_func("/ds/gestures",gestures);
+    return g_test_run();
+}

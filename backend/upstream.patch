@@ -1,0 +1,491 @@
+diff --git a/meson.build b/meson.build
+index 047b19f..ceb3c80 100644
+--- a/meson.build
++++ b/meson.build
+@@ -25,7 +25,7 @@ daemon = executable('pcble2gamepadd', ['src/daemon.c', 'src/core.c', 'src/bluez.
+   link_with: [protocol, client], dependencies: [gio, json, bluetooth], install: true)
+ ctl = executable('pcble2gamepadctl', 'src/cli.c', link_with: client, dependencies: [gio, json], install: true)
+ executable('pcble2gamepad-controller-backend',
+-  ['poc/pro-controller.c', 'poc/protocol.c', 'poc/control.c', 'src/ipc.c'],
++  ['poc/pro-controller.c', 'poc/protocol.c', 'poc/control.c', 'poc/ds-source.c', 'poc/ds-wire.c', 'poc/ds-pacer.c', 'poc/link-tune.c', 'src/ipc.c'],
+   dependencies: [gio, json, bluetooth], install: true, install_dir: libexec_dir)
+ executable('pcble2gamepad-joycon2-backend',
+   ['src/jc2-backend.c', 'poc/control.c', 'src/ipc.c'],
+diff --git a/poc/meson.build b/poc/meson.build
+index 78b84eb..4523285 100644
+--- a/poc/meson.build
++++ b/poc/meson.build
+@@ -2,5 +2,9 @@ project('pcble2gamepad-pro-poc', 'c', default_options: ['c_std=c11', 'warning_le
+ gio = dependency('gio-unix-2.0')
+ bt = dependency('bluez')
+ json = dependency('json-glib-1.0')
+-executable('pcble2gamepad-pro-poc', ['pro-controller.c', 'protocol.c', 'control.c', '../src/ipc.c'], dependencies: [gio, bt, json])
++executable('pcble2gamepad-pro-poc', ['pro-controller.c', 'protocol.c', 'control.c', 'ds-source.c', 'ds-wire.c', 'ds-pacer.c', 'link-tune.c', '../src/ipc.c'], dependencies: [gio, bt, json])
+ test('pro-wire', executable('test-pro-protocol', ['test-protocol.c', 'protocol.c'], dependencies: gio))
++
++test('dualsense', executable('test-dualsense',
++  ['test-dualsense.c', 'ds-wire.c', 'ds-pacer.c', 'ds-source.c', 'link-tune.c', 'protocol.c'],
++  dependencies: [gio, bt]))
+diff --git a/poc/pro-controller.c b/poc/pro-controller.c
+index c2da0d1..b5ec1fc 100644
+--- a/poc/pro-controller.c
++++ b/poc/pro-controller.c
+@@ -1,6 +1,10 @@
+ #define _GNU_SOURCE
+ #include "protocol.h"
+ #include "control.h"
++#include "ds-source.h"
++#include "link-tune.h"
++#include <glib/gstdio.h>
++#include <sys/timerfd.h>
+ #include <gio/gio.h>
+ #include <glib-unix.h>
+ #include <bluetooth/bluetooth.h>
+@@ -168,7 +172,16 @@ static void apply_controller_colors(void) {
+ }
+ 
+ static unsigned sent, received;
+-static gboolean initialized;
++static gboolean initialized,vibration_configured;
++static gint64 min_interval_us=6000;
++static LinkWindow radio;
++static int radio_fd=-1;
++
++static void stop_window(void) {
++    if(radio_fd>=0) close(radio_fd);
++    radio_fd=-1;
++    radio=(LinkWindow){0};
++}
+ static gint64 release_at,next_report_at,slow_exit_until;
+ static gboolean slow_input_frequency,saw_interrupt_output;
+ typedef struct { char *event, *detail; } PendingLog;
+@@ -891,6 +904,18 @@ static gboolean pairing_load_into_kernel(const char *remote) {
+     request.key_count=htobs(1);
+     memcpy(&request.key,&key,sizeof(key));
+ 
++    uint8_t packet[sizeof(request)+DS_SOURCE_LINK_KEY_SIZE];
++    size_t source_key=ds_source_link_key(pairing_local_address,packet+sizeof(request));
++    if(ds_source_enabled() && !source_key) {
++        close(fd);
++        return FALSE;
++    }
++    if(source_key) {
++        request.key_count=htobs(2);
++        request.hdr.len=htobs(sizeof(request)-sizeof(request.hdr)+source_key);
++    }
++    memcpy(packet,&request,sizeof(request));
++
+     /*
+      * HCI_CHANNEL_CONTROL is not a connected socket. BlueZ's own MGMT
+      * implementation writes commands with writev()/write(), not send().
+@@ -900,7 +925,7 @@ static gboolean pairing_load_into_kernel(const char *remote) {
+     ssize_t written;
+ 
+     do {
+-        written=write(fd,&request,sizeof(request));
++        written=write(fd,packet,sizeof(request)+source_key);
+     } while(written<0 && errno==EINTR);
+ 
+     /*
+@@ -1235,6 +1260,9 @@ static void reset_link(void) {
+ 
+     peer[0]=0;
+     initialized=FALSE;
++    vibration_configured=FALSE;
++    stop_window();
++    ds_source_set_change_hook(NULL);
+     next_report_at=0;
+     slow_exit_until=0;
+     slow_input_frequency=FALSE;
+@@ -1249,6 +1277,7 @@ static void reset_link(void) {
+     log_event("link_closed",reconnect_mode
+         ?"Paired Switch disconnected; start Reconnect again to initiate a new connection"
+         :"Initial pairing link closed");
++    if(ds_source_enabled() && reconnect_mode && loop && !shutting_down) g_main_loop_quit(loop);
+ 
+     if(rejected_before_hid) {
+         /* Preserve the same discoverable/Pairable settings from the V5
+@@ -1297,10 +1326,18 @@ static void reset_link(void) {
+ static uint8_t timer_byte(void) {return (uint8_t)(g_get_monotonic_time()/5000);}
+ static gboolean send_report(const uint8_t out[50],size_t length) {
+     ssize_t n=send(channels[1],out,length,MSG_DONTWAIT|MSG_NOSIGNAL);
+-    if(n==(ssize_t)length) {sent++; return TRUE;}
++    if(n==(ssize_t)length) {
++        sent++;
++        if(radio_fd>=0) link_window_sent(&radio,g_get_monotonic_time());
++        return TRUE;
++    }
+     if(n<0 && (errno==EAGAIN || errno==EWOULDBLOCK)) return TRUE;
+     log_event("hid_send_error",strerror(errno));return FALSE;
+ }
++static gboolean tick(gpointer unused);
++static void source_input(void) {
++    if(initialized && !slow_input_frequency) tick(NULL);
++}
+ static gboolean receive_packet(gint fd,GIOCondition cond,gpointer user) {
+     int index=GPOINTER_TO_INT(user);
+     if(cond&(G_IO_HUP|G_IO_ERR|G_IO_NVAL)) {watches[index]=0;reset_link();return G_SOURCE_REMOVE;}
+@@ -1315,10 +1352,12 @@ static gboolean receive_packet(gint fd,GIOCondition cond,gpointer user) {
+                 :"First Switch interrupt report received; pairing cadence is now 15 Hz");
+     }
+     received++;
+-    char *hex=g_malloc((size_t)n*2+1);
+-    for(ssize_t i=0;i<n;i++) sprintf(hex+2*i,"%02x",in[i]);
+-    char *msg=g_strdup_printf("psm=%d len=%zd data=%s",index?19:17,n,hex);
+-    log_event("hid_rx",msg);g_free(msg);g_free(hex);
++    if(verbose_traffic) {
++        char *hex=g_malloc((size_t)n*2+1);
++        for(ssize_t i=0;i<n;i++) sprintf(hex+2*i,"%02x",in[i]);
++        char *msg=g_strdup_printf("psm=%d len=%zd data=%s",index?19:17,n,hex);
++        log_event("hid_rx",msg);g_free(msg);g_free(hex);
++    }
+     if(!index) {
+         /* SET_PROTOCOL / SET_IDLE acknowledge on the HID control channel. */
+         if((in[0]&0xf0)==0x70 || (in[0]&0xf0)==0x90) {
+@@ -1327,22 +1366,46 @@ static gboolean receive_packet(gint fd,GIOCondition cond,gpointer user) {
+         return G_SOURCE_CONTINUE;
+     }
+     if(pro_reply(&state,in,(size_t)n,timer_byte(),out)) {
++        if(in[11]==0x48) vibration_configured=TRUE;
++        ds_source_decorate(out,g_get_monotonic_time());
+         if(!send_report(out,50)) {watches[index]=0;reset_link();return G_SOURCE_REMOVE;}
+         char detail[96];snprintf(detail,sizeof(detail),"subcommand=0x%02x mode=0x%02x lights=0x%02x",in[11],state.mode,state.lights);
+         log_event("hid_reply",detail);
+-        if(state.lights && state.vibration && !initialized) {
++        if(state.lights && (state.vibration || (ds_source_enabled() && vibration_configured)) && !initialized) {
+             initialized=TRUE;
+             if(reconnect_mode) {
+                 slow_input_frequency=FALSE;
+                 next_report_at=0;
+                 log_event("reconnect_initialized",
+                     "Player lights and vibration restored; switching to normal report cadence");
++                if(ds_source_enabled() && link_tune_setting("SWITCH_PRIORITY",1) &&
++                   !link_tune_prioritize(pairing_mgmt_index,channels[1]))
++                    log_event("link_tune_error",strerror(errno));
++                int stale_slots=link_tune_setting("SWITCH_FLUSH_SLOTS",0);
++                if(ds_source_enabled() && stale_slots>0 &&
++                   !link_tune_drop_stale(pairing_mgmt_index,channels[1],(uint16_t)stale_slots))
++                    log_event("link_tune_error",strerror(errno));
++                ds_source_throttle();
++                if(ds_source_enabled()) {
++                    ds_source_set_change_hook(source_input);
++                    int limit=link_tune_setting("SWITCH_TX_WINDOW",2);
++                    if(limit>=2 && limit<=6) {
++                        radio_fd=link_window_open(&radio,pairing_mgmt_index,channels[1],(unsigned)limit);
++                        if(radio_fd<0) log_event("window_error",strerror(errno));
++                        else {
++                            char info[96];
++                            snprintf(info,sizeof(info),"handle=%u limit=%u",radio.handle,radio.limit);
++                            log_event("window_enabled",info);
++                        }
++                    }
++                }
+             } else {
+                 log_event("initialization_observed",
+                     "Player lights and vibration configured; keeping slow Change Grip/Order cadence until A, B or HOME exits the menu");
+             }
+         }
+     } else if(n>=2 && in[0]==0xa2 && in[1]==0x01) log_event("unsupported_subcommand","No invented ACK sent");
++    ds_source_feedback(in,(size_t)n);
+     return G_SOURCE_CONTINUE;
+ }
+ /*
+@@ -2018,6 +2081,7 @@ static gboolean accept_peer(gint fd,GIOCondition cond,gpointer user) {
+     int client=accept4(fd,(struct sockaddr *)&addr,&size,SOCK_NONBLOCK|SOCK_CLOEXEC);
+     if(client<0) return G_SOURCE_CONTINUE;
+     char address[18];ba2str(&addr.l2_bdaddr,address);
++    if(ds_source_take(index,client,address)) return G_SOURCE_CONTINUE;
+     if(channels[index]>=0 || (peer[0] && strcmp(peer,address))) {
+         log_event("peer_rejected",address);close(client);return G_SOURCE_CONTINUE;
+     }
+@@ -2044,6 +2108,46 @@ static gboolean accept_peer(gint fd,GIOCondition cond,gpointer user) {
+     }
+     return G_SOURCE_CONTINUE;
+ }
++static gint64 normal_interval_us=15000,last_sent_at,max_gap_us;
++static gboolean precise_tick(gint fd,GIOCondition cond,gpointer unused) {
++    (void)cond;uint64_t expirations;
++    if(read(fd,&expirations,sizeof(expirations))<0) {
++        if(errno==EAGAIN || errno==EINTR) return G_SOURCE_CONTINUE;
++        log_event("timer_error",strerror(errno));
++        g_timeout_add(1,tick,NULL);
++        close(fd);
++        return G_SOURCE_REMOVE;
++    }
++    return tick(unused);
++}
++static gboolean start_precise_tick(void) {
++    struct itimerspec period={.it_interval={.tv_nsec=1000000},.it_value={.tv_nsec=1000000}};
++    int fd=timerfd_create(CLOCK_MONOTONIC,TFD_NONBLOCK|TFD_CLOEXEC);
++    if(fd<0) return FALSE;
++    if(timerfd_settime(fd,0,&period,NULL)<0) {close(fd);return FALSE;}
++    g_unix_fd_add(fd,G_IO_IN,precise_tick,NULL);
++    return TRUE;
++}
++static gboolean source_watchdog(gpointer unused) {
++    (void)unused;
++    if(!initialized) {
++        log_event("source_switch_timeout","Switch did not accept the reconnect; stopping");
++        g_main_loop_quit(loop);
++    }
++    return G_SOURCE_REMOVE;
++}
++static gboolean stats(gpointer unused);
++static void source_ready(void) {
++    if(!reconnect_mode || peer[0]) return;
++    if(!connect_outbound(&selected_local_address,reconnect_peer)) {g_main_loop_quit(loop);return;}
++    /* Disconnection ends this reconnect process. Keep standby event-driven. */
++    if(!start_precise_tick()) g_timeout_add(1,tick,NULL);
++    g_timeout_add_seconds(30,stats,NULL);
++    g_timeout_add_seconds(15,source_watchdog,NULL);
++}
++static void source_closed(void) {
++    if(reconnect_mode && loop) g_main_loop_quit(loop);
++}
+ static gboolean tick(gpointer unused) {
+     (void)unused;
+     if(pro_control_expired(desktop)) {
+@@ -2090,13 +2194,31 @@ static gboolean tick(gpointer unused) {
+                 "Change Grip/Order transition complete; switching to normal report cadence");
+         }
+ 
+-        if(!next_report_at || now>=next_report_at) {
++        gboolean paced=ds_source_enabled() && reconnect_mode && initialized && !slow_input_frequency;
++        gboolean due=paced ? ds_due(&ds_pacer,now,normal_interval_us,min_interval_us)
++                           : (!next_report_at || now>=next_report_at);
++        if(due && paced && radio_fd>=0) {
++            if(!link_window_poll(&radio,radio_fd,now)) {
++                log_event("window_error","Falling back to timer pacing");
++                stop_window();
++            } else {
++                due=link_window_ready(&radio,ds_pacer.count>0,now);
++            }
++        }
++        if(due) {
+             uint8_t out[50];
+-            size_t length=pro_stream_input(&state,timer_byte(),out);
+-
++            ProState snapshot=state;
++            if(paced && ds_pacer.count) memcpy(snapshot.buttons,ds_pacer.edges[0].buttons,3);
++            size_t length=pro_stream_input(&snapshot,timer_byte(),out);
++            ds_source_decorate(out,now);
++            unsigned before=sent;
+             if(!send_report(out,length)) {
+                 reset_link();
++            } else if(paced && before==sent) {
++                /* EAGAIN: retain button edges and retry on the next timer tick. */
++                ds_pacer.busy++;
+             } else {
++                if(paced) ds_sent(&ds_pacer,g_get_monotonic_time());
+                 gint64 interval;
+ 
+                 if(slow_input_frequency) {
+@@ -2109,13 +2231,17 @@ static gboolean tick(gpointer unused) {
+                         interval=saw_interrupt_output ? 66667 :
+                             controller_type==CONTROLLER_PRO ? 100000 : 1000000;
+                 } else
+-                    interval=15000;
++                    interval=normal_interval_us;
+ 
+-                next_report_at=now+interval;
++                if(last_sent_at && now-last_sent_at>max_gap_us) max_gap_us=now-last_sent_at;
++                last_sent_at=now;
++                next_report_at=!paced && next_report_at && now-next_report_at<interval
++                    ? next_report_at+interval : now+interval;
+             }
+         }
+     }
+ 
++    if(ds_source_enabled()) ds_source_update(now);
+     pro_control_update(desktop,mock_mode?"Simulation":peer,
+                        mock_mode || initialized,sent,received);
+     return G_SOURCE_CONTINUE;
+@@ -2124,16 +2250,34 @@ static void status_event(void) {
+     const char *phase=!peer[0]?(reconnect_mode?"reconnect":"waiting"):
+         !saw_interrupt_output?(reconnect_mode?"reconnect-handshake":"pairing-10hz"):
+         slow_input_frequency?(reconnect_mode?"reconnect-15hz":"grip-order-15hz"):"normal";
+-    char msg[180];
++    char msg[220];
+     snprintf(msg,sizeof(msg),
+-        "peer=%s tx=%u rx=%u initialized=%s phase=%s",
++        "peer=%s tx=%u rx=%u initialized=%s phase=%s max_gap_ms=%.1f",
+         peer[0]?peer:"none",sent,received,
+-        initialized?"true":"false",phase);
++        initialized?"true":"false",phase,max_gap_us/1000.0);
++    max_gap_us=0;
+     log_event("status",msg);
++    if(ds_source_enabled() && initialized) {
++        snprintf(msg,sizeof(msg),
++            "changes=%u wait_avg_us=%.0f wait_max_us=%" G_GINT64_FORMAT " busy=%u discarded=%u",
++            ds_pacer.changes,ds_pacer.changes?(double)ds_pacer.total_us/ds_pacer.changes:0.0,
++            (gint64)ds_pacer.max_us,ds_pacer.busy,ds_pacer.overflow);
++        log_event("bridge",msg);
++        ds_source_stats();
++        ds_pacer.changes=ds_pacer.busy=ds_pacer.overflow=0;
++        ds_pacer.total_us=ds_pacer.max_us=0;
++        if(radio_fd>=0) {
++            snprintf(msg,sizeof(msg),"limit=%u peak=%u deferred=%u recovered=%u completed=%u",
++                radio.limit,radio.peak,radio.delayed,radio.recovered,radio.completed);
++            log_event("radio",msg);
++            radio.peak=radio.outstanding;
++            radio.delayed=radio.recovered=radio.completed=0;
++        }
++    }
+ }
+ static gboolean stats(gpointer unused) {
+     (void)unused;
+-    /* Five-second heartbeat with actual HID TX/RX counters even without
++    /* Periodic heartbeat with actual HID TX/RX counters even without
+      * detailed packet tracing. A disconnected Joy-Con stays quiet. */
+     if(verbose_traffic || peer[0])status_event();
+     return G_SOURCE_CONTINUE;
+@@ -3445,11 +3589,23 @@ int main(int argc,char **argv) {
+             g_strlcpy(reconnect_peer,argv[++i],sizeof(reconnect_peer));
+             reconnect_mode=TRUE;
+         }
++        else if(!strcmp(argv[i],"--report-interval-us") && i+1<argc &&
++                g_ascii_strtoll(argv[i+1],NULL,10)>=4000 && g_ascii_strtoll(argv[i+1],NULL,10)<=20000)
++            normal_interval_us=g_ascii_strtoll(argv[++i],NULL,10);
++        else if(!strcmp(argv[i],"--source-gamepad") && i+1<argc &&
++                ds_source_configure(argv[i+1],&state,&release_at,log_event))i++;
+         else {fprintf(stderr,"Unknown or incomplete option: %s\n",argv[i]);return 2;}
+     }
++    if(ds_source_enabled()) {
++        min_interval_us=link_tune_setting("CHANGE_INTERVAL_US",6000);
++        if(min_interval_us!=0 && (min_interval_us<4000 || min_interval_us>20000)) {
++            fprintf(stderr,"CHANGE_INTERVAL_US must be 0 or 4000..20000\n");
++            return 2;
++        }
++    }
+     desktop_requested=desktop_mode;
+     if(argc<3 || !g_regex_match_simple("^hci[0-9]+$",argv[1],0,0) || (desktop_mode && getuid()!=0)) {
+-        fprintf(stderr,"Usage: %s hciN SDP_XML [--desktop UID] [--type pro|joycon-l|joycon-r] [--allow-adapter hciN] [--shared-profile] [--shared-agent] [--verbose] [--body-color RRGGBB] [--button-color RRGGBB] [--left-grip-color RRGGBB] [--right-grip-color RRGGBB] [--reconnect MAC]\n",argv[0]);return 2;
++        fprintf(stderr,"Usage: %s hciN SDP_XML [--desktop UID] [--type pro|joycon-l|joycon-r] [--allow-adapter hciN] [--shared-profile] [--shared-agent] [--verbose] [--body-color RRGGBB] [--button-color RRGGBB] [--left-grip-color RRGGBB] [--right-grip-color RRGGBB] [--reconnect MAC] [--source-gamepad MAC] [--report-interval-us 4000..20000]\n",argv[0]);return 2;
+     }
+     int result=1,dd=-1;uint8_t old_class[3]={0};gboolean have_class=FALSE;
+     GVariant *saved[6]={0};const char *keys[]={"Powered","Alias","Pairable","Discoverable","PairableTimeout","DiscoverableTimeout"};
+@@ -3494,6 +3650,7 @@ int main(int argc,char **argv) {
+ 
+     uint8_t mac[6];for(int i=0;i<6;i++) mac[i]=local.b[5-i];
+     controller_init(&state,controller_type,mac);
++    state.source_motion=ds_source_motion_enabled();
+     apply_controller_colors();
+ 
+     if(controller_type==CONTROLLER_PRO) {
+@@ -3628,7 +3785,14 @@ int main(int argc,char **argv) {
+             reconnect_peer);
+         log_event("ready",ready);
+ 
+-        if(!connect_outbound(&local,reconnect_peer))
++        if(!ds_source_listen(&local,pairing_mgmt_index))
++            goto cleanup;
++
++        if(ds_source_enabled()) {
++            bacpy(&selected_local_address,&local);
++            ds_source_set_hooks(source_ready,source_closed);
++            log_event("source_waiting","Switch reconnect starts when the gamepad connects");
++        } else if(!connect_outbound(&local,reconnect_peer))
+             goto cleanup;
+     } else {
+         /*
+@@ -3736,7 +3900,11 @@ int main(int argc,char **argv) {
+             pro_control_log(desktop,item->event,item->detail);pending_log_free(item);
+         }
+     }
+-    g_timeout_add(15,tick,NULL);g_timeout_add_seconds(5,stats,NULL);
++    if(!ds_source_enabled() || !reconnect_mode) {
++        if(!ds_source_enabled()) g_timeout_add(15,tick,NULL);
++        else if(!start_precise_tick()) g_timeout_add(1,tick,NULL);
++        g_timeout_add_seconds(5,stats,NULL);
++    }
+     if(dual_classic_joycon_pair() && !reconnect_mode) {
+         /* The two independent backends can start in either order. Observe
+          * any post-SDP BlueZ device-class reconfiguration on each adapter. */
+@@ -3745,10 +3913,11 @@ int main(int argc,char **argv) {
+         pair_cod_guard(NULL);
+         pair_cod_guard_source=g_timeout_add(400,pair_cod_guard,NULL);
+     }
+-    if(!desktop_mode)g_timeout_add_seconds(600,quit,NULL);
++    gboolean bounded=!desktop_mode && !(ds_source_enabled() && reconnect_mode);
++    if(bounded)g_timeout_add_seconds(600,quit,NULL);
+     GIOChannel *io=g_io_channel_unix_new(STDIN_FILENO);
+     g_io_channel_set_flags(io,g_io_channel_get_flags(io)|G_IO_FLAG_NONBLOCK,NULL);
+-    g_io_add_watch(io,G_IO_IN|G_IO_HUP,input,NULL);
++    if(bounded || desktop_mode)g_io_add_watch(io,G_IO_IN|G_IO_HUP,input,NULL);
+     g_main_loop_run(loop);g_io_channel_unref(io);g_main_loop_unref(loop);result=0;
+ cleanup:
+     shutting_down=TRUE;
+@@ -3765,6 +3934,7 @@ cleanup:
+ 
+     pro_control_free(desktop);desktop=NULL;
+     if(err) {log_event("error",err->message);g_error_free(err);}
++    ds_source_close();
+     reset_link();for(int i=0;i<2;i++) if(listeners[i]>=0) close(listeners[i]);
+     if(registered_profile) invoke("/org/bluez","org.bluez.ProfileManager1","UnregisterProfile",g_variant_new("(o)",ROOT "/profile"));
+     if(registered_agent) invoke("/org/bluez","org.bluez.AgentManager1","UnregisterAgent",g_variant_new("(o)",ROOT "/agent"));
+diff --git a/poc/protocol.c b/poc/protocol.c
+index 63bca0f..da0baa8 100644
+--- a/poc/protocol.c
++++ b/poc/protocol.c
+@@ -245,8 +245,14 @@ static uint8_t spi(const ProState *s, uint32_t a) {
+             return 0;
+         if (a >= 0x8010 && a < 0x8040)
+             return 0xff;
+-        if (a >= 0x6020 && a < 0x6038)
+-            return 0;
++        if (a >= 0x6020 && a < 0x6038) {
++            /* Source samples use zero bias, 4096 counts/g and 13371 counts/936 dps. */
++            static const uint8_t nominal[24] = {
++                0,0,0,0,0,0, 0,0x40,0,0x40,0,0x40,
++                0,0,0,0,0,0, 0x3b,0x34,0x3b,0x34,0x3b,0x34
++            };
++            return s->source_motion ? nominal[a - 0x6020] : 0;
++        }
+         return 0xff;
+     }
+ 
+diff --git a/poc/protocol.h b/poc/protocol.h
+index 85d4649..dea07e5 100644
+--- a/poc/protocol.h
++++ b/poc/protocol.h
+@@ -12,7 +12,7 @@ typedef struct {
+     uint8_t right_grip_color[3];
+     uint16_t sticks[4];
+     ControllerType type;
+-    bool imu, vibration;
++    bool imu, vibration, source_motion;
+     /* Mouse input for Joy-Con 2 profiles; other controllers ignore it. */
+     int32_t mouse_dx, mouse_dy, mouse_wheel;
+     uint8_t mouse_buttons;
+diff --git a/poc/run-classic.sh b/poc/run-classic.sh
+index 40decf0..b5e0b1b 100755
+--- a/poc/run-classic.sh
++++ b/poc/run-classic.sh
+@@ -12,6 +12,7 @@ secondary=
+ expected_primary=
+ expected_secondary=
+ reconnect=
++source_gamepad=
+ verbose=false
+ wake_probe=false
+ wake_capture=false
+@@ -63,6 +64,11 @@ while [[ $# -gt 0 ]]; do
+             shift 2
+             ;;
+         --verbose) verbose=true; shift ;;
++        --source-gamepad)
++            [[ $# -ge 2 && $2 =~ ^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$ ]] || { echo 'Invalid source gamepad MAC' >&2; exit 2; }
++            source_gamepad=$2
++            shift 2
++            ;;
+         --body-color)
+             [[ $# -ge 2 && $2 =~ ^[0-9A-Fa-f]{6}$ ]] || { echo 'Invalid body color' >&2; exit 2; }
+             body_color=$2
+@@ -238,6 +244,7 @@ fi
+ backend_options=()
+ $verbose && backend_options+=(--verbose)
+ [[ -n $reconnect ]] && backend_options+=(--reconnect "$reconnect")
++[[ -n $source_gamepad ]] && backend_options+=(--source-gamepad "$source_gamepad")
+ if [[ $profile == pro ]]; then
+     backend_options+=(
+         --body-color "$body_color"

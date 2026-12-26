@@ -1,0 +1,26 @@
+name: Hardware report
+description: Share a working configuration or a reproducible problem.
+body:
+  - type: markdown
+    attributes:
+      value: Omit all device addresses, keys, hostnames, raw logs and captures.
+  - type: input
+    id: revision
+    attributes:
+      label: Relay tag or commit
+    validations:
+      required: true
+  - type: textarea
+    id: hardware
+    attributes:
+      label: Hardware and OS
+      description: Board, Bluetooth chipset, controller model, OS and kernel version.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened?
+      description: Include pairing state, steps, expected result and observations on a real console.
+    validations:
+      required: true

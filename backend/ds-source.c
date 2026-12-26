@@ -1,0 +1,456 @@
+/* DualSense as a wireless input source on the same Classic adapter. */
+#define _GNU_SOURCE
+#include "ds-source.h"
+#include "ds-wire.h"
+#include "link-tune.h"
+#include <bluetooth/hci.h>
+#include <bluetooth/l2cap.h>
+#include <errno.h>
+#include <glib-unix.h>
+#include <glib/gstdio.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#define MGMT_OP_SET_CONNECTABLE 0x0007
+#define MGMT_CHANNEL 3
+#define PARTIAL_TIMEOUT_SECONDS 12
+static gint64 idle_limit_us;
+static guint idle_watch;
+static gint64 mute_since;
+
+typedef struct { uint16_t center, positive, negative; } Axis;
+
+/* Must match the factory calibration advertised in protocol.c. */
+static const Axis axes[4] = {
+    {2159, 1466, 1517}, {1916, 1583, 1465}, {2070, 1414, 1522}, {2013, 1510, 1531}
+};
+
+static char source[18];
+static ProState *state;
+static gint64 *release_at;
+static DsSourceLog log_event;
+static int channels[2] = {-1, -1}, listeners[2] = {-1, -1};
+static guint watches[2];
+static unsigned reports;
+static DsSourceHook on_ready, on_closed;
+static gint64 last_change;
+static int adapter_index;
+DsPacer ds_pacer;
+static DsSourceHook on_change;
+static DsMotion motion;
+static DsEffects effects;
+static gboolean dirty, leds_reset;
+static gint64 connected_at, last_output, rumble_until, retry_at;
+static unsigned invalid_reports;
+static uint8_t sequence;
+static int gain, use_motion, enhanced, deadzone, feedback_interval_us;
+static uint8_t peak_high, peak_low;
+static gboolean vibrating;
+static unsigned active_rumble, feedback_sent, extended_reports;
+static gint64 confirm_until;
+static int confirm;
+
+static int setting(const char *name, int fallback, int min, int max) {
+    int n = link_tune_setting(name, fallback);
+    return n >= min && n <= max ? n : fallback;
+}
+
+void ds_source_set_change_hook(DsSourceHook hook) { on_change = hook; }
+
+static gboolean send_effects(const DsEffects *fx, gboolean reset) {
+    uint8_t packet[DS_PACKET_SIZE];
+    ds_encode(fx, sequence, reset, packet);
+    ssize_t n = send(channels[1], packet, sizeof(packet), MSG_NOSIGNAL | MSG_DONTWAIT);
+    if (n != (ssize_t)sizeof(packet)) return FALSE;
+    sequence++;
+    feedback_sent++;
+    return TRUE;
+}
+
+void ds_source_feedback(const uint8_t *packet, size_t size) {
+    if (!enhanced) return;
+    uint8_t high = effects.high, low = effects.low;
+    if (!state->vibration) {
+        effects.high = effects.low = peak_high = peak_low = 0;
+    } else if (ds_rumble(packet, size, gain, &effects)) {
+        /* Save an onset that might otherwise disappear between two writes. */
+        if (!vibrating) {
+            peak_high = MAX(peak_high, effects.high);
+            peak_low = MAX(peak_low, effects.low);
+        }
+        if (effects.high || effects.low) {
+            active_rumble++;
+            rumble_until = g_get_monotonic_time() + 180000;
+        }
+    }
+    if (!state->vibration) confirm_until = 0;
+    if (high != effects.high || low != effects.low || effects.lights != state->lights) dirty = TRUE;
+    effects.lights = state->lights;
+}
+
+void ds_source_update(gint64 now) {
+    if (!enhanced || !connected_at || !reports || now < retry_at) return;
+    if (effects.high || effects.low || peak_high || peak_low) {
+        if (now >= rumble_until) {
+            effects.high = effects.low = peak_high = peak_low = 0;
+            dirty = TRUE;
+        } else if (now - last_output >= 70000) dirty = TRUE;
+    }
+    if (confirm_until && now >= confirm_until) {
+        confirm_until = 0;
+        dirty = TRUE;
+    }
+    /* First output requests enhanced input. Release the Bluetooth startup LED
+     * animation in a separate frame, then reapply the player and profile. */
+    gboolean reset = !leds_reset && now - connected_at >= 2100000;
+    if (!motion.valid && now - last_output >= 1000000 && now - connected_at < 5000000)
+        dirty = TRUE;
+    if ((!dirty && !reset) || now - last_output < feedback_interval_us) return;
+    DsEffects frame = effects;
+    frame.high = MAX(frame.high, peak_high);
+    frame.low = MAX(frame.low, peak_low);
+    if (confirm_until) frame.low = MAX(frame.low, (uint8_t)(gain * 3 / 4));
+    if (!send_effects(&frame, reset)) {
+        if (errno == EAGAIN || errno == EINTR) retry_at = now + 2000;
+        else {
+            log_event("source_feedback_error", strerror(errno));
+            retry_at = now + 1000000;
+        }
+        return;
+    }
+    last_output = now;
+    if (reset) leds_reset = TRUE;
+    vibrating = frame.high || frame.low;
+    peak_high = peak_low = 0;
+    dirty = reset || (!confirm_until && (frame.high != effects.high || frame.low != effects.low));
+}
+
+void ds_source_stats(void) {
+    char detail[160];
+    snprintf(detail, sizeof(detail),
+             "reports=%u extended=%u invalid=%u rumble_rx=%u feedback_tx=%u trigger=%u",
+             reports, extended_reports, invalid_reports, active_rumble, feedback_sent,
+             (unsigned)effects.profile);
+    log_event("dualsense", detail);
+}
+
+void ds_source_decorate(uint8_t out[50], gint64 now) {
+    if (ds_source_enabled()) ds_stream(&motion, out, use_motion && state->imu, now, ds_pacer.sent_at);
+}
+
+
+static uint16_t axis(int index, int delta) {
+    if (delta > -deadzone && delta < deadzone) return axes[index].center;
+    int positive = (index & 1) ? 128 : 127;
+    int negative = 255 - positive;
+    int value = delta > 0 ? axes[index].center + delta * axes[index].positive / positive
+                          : axes[index].center + delta * axes[index].negative / negative;
+    return (uint16_t)CLAMP(value, 0, 4095);
+}
+
+static void neutral(void) {
+    memset(state->buttons, 0, 3);
+    for (int i = 0; i < 4; i++) state->sticks[i] = axes[i].center;
+}
+
+static gboolean apply(const uint8_t *sticks, const uint8_t *b) {
+    static const uint8_t hats[9] = {0x02, 0x06, 0x04, 0x05, 0x01, 0x09, 0x08, 0x0a, 0x00};
+    uint8_t hat = b[0] & 0x0f;
+    uint8_t right = 0, shared = 0, left = hats[hat > 8 ? 8 : hat];
+    uint8_t before[3];
+    uint16_t sticks_before[4];
+    memcpy(before, state->buttons, 3);
+    memcpy(sticks_before, state->sticks, sizeof(sticks_before));
+
+    if (b[0] & 0x10) right |= 0x01;
+    if (b[0] & 0x80) right |= 0x02;
+    if (b[0] & 0x20) right |= 0x04;
+    if (b[0] & 0x40) right |= 0x08;
+    if (b[1] & 0x02) right |= 0x40;
+    if (b[1] & 0x08) right |= 0x80;
+    if (b[1] & 0x01) left |= 0x40;
+    if (b[1] & 0x04) left |= 0x80;
+    if (b[1] & 0x10) shared |= 0x01;
+    if (b[1] & 0x20) shared |= 0x02;
+    if (b[1] & 0x80) shared |= 0x04;
+    if (b[1] & 0x40) shared |= 0x08;
+    if (b[2] & 0x01) shared |= 0x10;
+    if (b[2] & 0x02) shared |= 0x20;
+
+    state->buttons[0] = right;
+    state->buttons[1] = shared;
+    state->buttons[2] = left;
+    state->sticks[0] = axis(0, sticks[0] - 128);
+    state->sticks[1] = axis(1, 128 - sticks[1]);
+    state->sticks[2] = axis(2, sticks[2] - 128);
+    state->sticks[3] = axis(3, 128 - sticks[3]);
+    *release_at = 0;
+    reports++;
+    gboolean buttons = memcmp(before, state->buttons, 3) != 0;
+    gboolean moved = memcmp(sticks_before, state->sticks, sizeof(sticks_before)) != 0;
+    if (buttons || moved) {
+        last_change = g_get_monotonic_time();
+        if (on_change) ds_change(&ds_pacer, buttons ? state->buttons : NULL, moved, last_change);
+    }
+    return buttons || moved;
+}
+
+static void drop(void) {
+    if (channels[1] >= 0 && last_output) {
+        DsEffects off = {0};
+        send_effects(&off, FALSE);
+    }
+    motion = (DsMotion){0};
+    ds_pacer = (DsPacer){0};
+    effects.high = effects.low = effects.lights = peak_high = peak_low = 0;
+    vibrating = FALSE;
+    confirm_until = 0;
+    active_rumble = feedback_sent = extended_reports = 0;
+    effects.low_battery = false;
+    mute_since = 0;
+    leds_reset = FALSE;
+    if (idle_watch) {
+        g_source_remove(idle_watch);
+        idle_watch = 0;
+    }
+    connected_at = last_output = rumble_until = retry_at = sequence = 0;
+    gboolean was_connected = channels[0] >= 0 || channels[1] >= 0;
+    for (int i = 0; i < 2; i++) {
+        if (watches[i]) g_source_remove(watches[i]);
+        if (channels[i] >= 0) close(channels[i]);
+        watches[i] = 0;
+        channels[i] = -1;
+    }
+    neutral();
+    char detail[96];
+    snprintf(detail, sizeof(detail), "peer=%s reports=%u invalid=%u", source, reports, invalid_reports);
+    invalid_reports = 0;
+    log_event("source_closed", detail);
+    reports = 0;
+    if (was_connected && on_closed) on_closed();
+}
+
+static gboolean idle_check(gpointer unused) {
+    (void)unused;
+    idle_watch = 0;
+    if (channels[0] < 0 || channels[1] < 0) {
+        log_event("source_incomplete", "HID channel timeout");
+    } else {
+        gint64 remaining = idle_limit_us - (g_get_monotonic_time() - last_change);
+        if (remaining > 0) {
+            idle_watch = g_timeout_add((guint)((remaining + 999) / 1000), idle_check, NULL);
+            return G_SOURCE_REMOVE;
+        }
+        log_event("source_idle", "Idle timeout, returning to standby");
+    }
+    drop();
+    return G_SOURCE_REMOVE;
+}
+
+static gboolean process_input(const uint8_t *packet, size_t size) {
+    DsInput input;
+    if (!ds_decode(packet, size, &input)) {
+        invalid_reports++;
+        return FALSE;
+    }
+    if (enhanced && input.extended) {
+        gint64 now = g_get_monotonic_time();
+        if (!motion.valid) log_event("source_enhanced", source);
+        extended_reports++;
+        ds_record(&motion, &input, now);
+        gboolean low = input.battery <= 0x20 && !(input.battery & 0x10);
+        if (low != effects.low_battery) dirty = TRUE;
+        effects.low_battery = low;
+        enum DsGesture action = ds_mute_action(&mute_since, input.mute, now);
+        if (action == DS_STANDBY) {
+            log_event("source_standby", "Microphone button held");
+            drop();
+            return FALSE;
+        }
+        if (action == DS_NEXT_PROFILE) {
+            effects.profile = (effects.profile + 1) % DS_PROFILES;
+            static const char *names[] = {"off", "resistance", "reactive", "click"};
+            log_event("source_trigger", names[effects.profile]);
+            if (confirm && state->vibration && gain) confirm_until = now + 65000;
+            dirty = TRUE;
+            last_change = now;
+        }
+    }
+    return apply(input.sticks, input.buttons);
+}
+
+static gboolean receive(gint fd, GIOCondition cond, gpointer user) {
+    int index = GPOINTER_TO_INT(user);
+    gboolean changed = FALSE;
+    if (cond & (G_IO_HUP | G_IO_ERR | G_IO_NVAL)) goto disconnected;
+
+    /* After paging the console or a burst on the shared radio, consume
+     * queued stick samples before dispatch. Bound work for the FIFO thread. */
+    for (int i = 0; i < 16; ++i) {
+        uint8_t packet[128];
+        ssize_t size = recv(fd, packet, sizeof(packet), MSG_DONTWAIT);
+        if (size < 0 && errno == EINTR) continue;
+        if (size < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) break;
+        if (size <= 0) goto disconnected;
+        if (index == 1 && process_input(packet, (size_t)size)) changed = TRUE;
+        if (channels[index] < 0) return G_SOURCE_REMOVE;
+    }
+    if (changed && on_change) on_change();
+    return G_SOURCE_CONTINUE;
+
+disconnected:
+    watches[index] = 0;
+    drop();
+    return G_SOURCE_REMOVE;
+}
+
+gboolean ds_source_configure(const char *mac, ProState *controller, gint64 *release, DsSourceLog log) {
+    if (!mac || bachk(mac) != 0) return FALSE;
+    g_strlcpy(source, mac, sizeof(source));
+    for (char *c = source; *c; c++) *c = g_ascii_toupper(*c);
+    state = controller;
+    release_at = release;
+    log_event = log;
+    idle_limit_us = (gint64)setting("DS_IDLE_MINUTES", 10, 1, 120) * 60 * G_USEC_PER_SEC;
+    confirm = setting("DS_CONFIRM", 1, 0, 1);
+    feedback_interval_us = setting("DS_FEEDBACK_INTERVAL_US", 15000, 5000, 40000);
+    gain = setting("DS_RUMBLE", 85, 0, 100);
+    effects.profile = setting("DS_TRIGGER_MODE", DS_REACTIVE, DS_OFF, DS_PROFILES-1);
+    effects.strength = setting("DS_TRIGGER_FORCE", 2, 0, 8);
+    enhanced = setting("DS_ENHANCED", 1, 0, 1);
+    use_motion = enhanced && setting("DS_MOTION", 1, 0, 1);
+    deadzone = setting("DS_DEADZONE", 8, 1, 64);
+    return TRUE;
+}
+
+gboolean ds_source_motion_enabled(void) { return use_motion; }
+gboolean ds_source_enabled(void) { return source[0] != 0; }
+
+void ds_source_set_hooks(DsSourceHook ready, DsSourceHook closed) {
+    on_ready = ready;
+    on_closed = closed;
+}
+
+gboolean ds_source_take(int index, int client, const char *address) {
+    if (index < 0 || index >= 2 || !ds_source_enabled() || g_ascii_strcasecmp(address, source))
+        return FALSE;
+    if (channels[index] >= 0) {
+        close(client);
+        return TRUE;
+    }
+    if (!idle_watch) idle_watch = g_timeout_add_seconds(PARTIAL_TIMEOUT_SECONDS, idle_check, NULL);
+    channels[index] = client;
+    watches[index] = g_unix_fd_add(client, G_IO_IN | G_IO_HUP | G_IO_ERR, receive, GINT_TO_POINTER(index));
+    char detail[64];
+    snprintf(detail, sizeof(detail), "peer=%s psm=%d", address, index ? 19 : 17);
+    log_event("source_connected", detail);
+    if (channels[0] >= 0 && channels[1] >= 0) {
+        last_change = g_get_monotonic_time();
+        connected_at = last_change;
+        dirty = TRUE;
+        if (on_ready) on_ready();
+    }
+    return TRUE;
+}
+
+/* Called once the console link is up: paging the console must not compete with a mode change. */
+void ds_source_throttle(void) {
+    int slots = link_tune_setting("SOURCE_SNIFF_SLOTS", 0);
+    if (channels[1] < 0 || slots <= 0) return;
+    if (!link_tune_sniff(adapter_index, channels[1], (uint16_t)slots))
+        log_event("source_sniff_error", strerror(errno));
+    else log_event("source_throttled", source);
+}
+
+static gboolean accept_source(gint fd, GIOCondition cond, gpointer user) {
+    (void)cond;
+    struct sockaddr_l2 addr = {0};
+    socklen_t size = sizeof(addr);
+    int client = accept4(fd, (struct sockaddr *)&addr, &size, SOCK_NONBLOCK | SOCK_CLOEXEC);
+    if (client < 0) return G_SOURCE_CONTINUE;
+    char address[18];
+    ba2str(&addr.l2_bdaddr, address);
+    struct bt_security security = {0};
+    socklen_t len = sizeof(security);
+    if (getsockopt(client, SOL_BLUETOOTH, BT_SECURITY, &security, &len) < 0 ||
+        security.level < BT_SECURITY_MEDIUM ||
+        !ds_source_take(GPOINTER_TO_INT(user), client, address)) {
+        log_event("source_rejected", "Untrusted Bluetooth channel");
+        close(client);
+    }
+    return G_SOURCE_CONTINUE;
+}
+
+static gboolean set_connectable(int mgmt_index) {
+    struct sockaddr_hci address = {.hci_family = AF_BLUETOOTH, .hci_dev = HCI_DEV_NONE, .hci_channel = MGMT_CHANNEL};
+    uint8_t request[7] = {MGMT_OP_SET_CONNECTABLE, 0, (uint8_t)mgmt_index, (uint8_t)(mgmt_index >> 8), 1, 0, 1};
+    int fd = socket(AF_BLUETOOTH, SOCK_RAW | SOCK_CLOEXEC, BTPROTO_HCI);
+    if (fd < 0) return FALSE;
+    gboolean sent = bind(fd, (struct sockaddr *)&address, sizeof(address)) == 0 &&
+                    write(fd, request, sizeof(request)) >= 0;
+    close(fd);
+    return sent;
+}
+
+gboolean ds_source_listen(const bdaddr_t *local, int mgmt_index) {
+    if (!ds_source_enabled()) return TRUE;
+    adapter_index = mgmt_index;
+    for (int i = 0; i < 2; i++) {
+        struct sockaddr_l2 address = {.l2_family = AF_BLUETOOTH, .l2_psm = htobs(i ? 19 : 17)};
+        bacpy(&address.l2_bdaddr, local);
+        int central = L2CAP_LM_MASTER;
+        listeners[i] = socket(AF_BLUETOOTH, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, BTPROTO_L2CAP);
+        if (listeners[i] >= 0 && setsockopt(listeners[i], SOL_L2CAP, L2CAP_LM, &central, sizeof(central)) < 0)
+            log_event("source_role_error", strerror(errno));
+        struct bt_security security = {.level = BT_SECURITY_MEDIUM};
+        if (listeners[i] < 0 ||
+            setsockopt(listeners[i], SOL_BLUETOOTH, BT_SECURITY, &security, sizeof(security)) < 0 ||
+            bind(listeners[i], (struct sockaddr *)&address, sizeof(address)) < 0 ||
+            listen(listeners[i], 1) < 0) {
+            log_event("source_listen_error", strerror(errno));
+            return FALSE;
+        }
+        g_unix_fd_add(listeners[i], G_IO_IN, accept_source, GINT_TO_POINTER(i));
+    }
+    if (!set_connectable(mgmt_index)) log_event("source_connectable_error", strerror(errno));
+    log_event("source_listening", source);
+    return TRUE;
+}
+
+/* The backend's Load Link Keys replaces the kernel list, so the source bond must ride along. */
+size_t ds_source_link_key(const char *adapter, uint8_t out[DS_SOURCE_LINK_KEY_SIZE]) {
+    if (!ds_source_enabled() || !adapter || bachk(adapter) != 0) return 0;
+    g_autofree char *path = g_strdup_printf("/var/lib/bluetooth/%s/%s/info", adapter, source);
+    g_autoptr(GKeyFile) info = g_key_file_new();
+    g_autofree char *hex = NULL;
+    if (g_key_file_load_from_file(info, path, G_KEY_FILE_NONE, NULL))
+        hex = g_key_file_get_string(info, "LinkKey", "Key", NULL);
+    if (!hex || strlen(hex) != 32 || strspn(hex, "0123456789abcdefABCDEF") != 32) {
+        log_event("source_key_error", "Missing or malformed pairing record for selected adapter");
+        return 0;
+    }
+    g_autoptr(GError) error = NULL;
+    int type = g_key_file_get_integer(info, "LinkKey", "Type", &error);
+    int pin = error ? -1 : g_key_file_get_integer(info, "LinkKey", "PINLength", &error);
+    if (error || type < 0 || type > 8 || pin < 0 || pin > 16) {
+        log_event("source_key_error", "Invalid pairing metadata");
+        return 0;
+    }
+    memset(out, 0, DS_SOURCE_LINK_KEY_SIZE);
+    str2ba(source, (bdaddr_t *)out);
+    out[7] = (uint8_t)type;
+    for (int i = 0; i < 16; ++i)
+        out[8+i] = (uint8_t)(g_ascii_xdigit_value(hex[2*i]) * 16 + g_ascii_xdigit_value(hex[2*i+1]));
+    out[24] = (uint8_t)pin;
+    return DS_SOURCE_LINK_KEY_SIZE;
+}
+
+void ds_source_close(void) {
+    if (!ds_source_enabled()) return;
+    on_closed = NULL;
+    drop();
+    for (int i = 0; i < 2; i++)
+        if (listeners[i] >= 0) close(listeners[i]);
+}

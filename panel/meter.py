@@ -1,0 +1,87 @@
+"""Transient statistics for the selected controller. No input recording."""
+
+import socket
+import struct
+import threading
+import time
+import zlib
+from collections import deque
+
+
+def battery(packet, handle):
+    if (
+        len(packet) != 88
+        or packet[0] != 2
+        or packet[9:11] != b"\xa1\x31"
+        or int.from_bytes(packet[1:3], "little") & 4095 != handle
+        or zlib.crc32(packet[9:84]) != int.from_bytes(packet[84:], "little")
+    ):
+        return None
+    status, level = divmod(packet[64], 16)
+    return (100 if status == 2 else min(level * 10, 100), status == 1)
+
+
+class Meter:
+    def __init__(self):
+        self.target = None
+        self.samples = deque(maxlen=80)
+        self.thread = None
+        self.power = None
+        self.latest = 0
+
+    def snapshot(self, handle):
+        now = time.monotonic()
+        if handle != self.target or now - self.latest > 4:
+            self.samples.clear()
+            self.power = None
+        self.target = handle
+        self.latest = now
+        if handle is not None and not (self.thread and self.thread.is_alive()):
+            self.thread = threading.Thread(target=self.measure, daemon=True)
+            self.thread.start()
+        if self.power and now - self.power[0] < 2:
+            return dict(
+                battery=self.power[1], charging=self.power[2], gaps=list(self.samples)
+            )
+        return dict(battery=None, charging=False, gaps=[])
+
+    def measure(self):
+        with socket.socket(
+            socket.AF_BLUETOOTH, socket.SOCK_RAW, socket.BTPROTO_HCI
+        ) as sock:
+            sock.bind((0,))
+            sock.setsockopt(
+                socket.SOL_HCI, socket.HCI_FILTER, struct.pack("=IIIHxx", 4, 0, 0, 0)
+            )
+            sock.setsockopt(socket.SOL_HCI, 1, 1)
+            sock.setsockopt(socket.SOL_HCI, 3, 1)
+            sock.settimeout(0.5)
+            first, count = 0, 0
+            target = self.target
+            while (
+                self.target == target
+                and target is not None
+                and time.monotonic() - self.latest < 4
+            ):
+                try:
+                    packet, anc, *_ = sock.recvmsg(96, 128)
+                except socket.timeout:
+                    continue
+                meta = {
+                    kind: data for level, kind, data in anc if level == socket.SOL_HCI
+                }
+                if int.from_bytes(meta.get(1, b""), "little") != 1 or 2 not in meta:
+                    continue
+                power = battery(packet, target)
+                if power is None or self.target != target:
+                    continue
+                self.power = (time.monotonic(), *power)
+                sec, us = struct.unpack("@ll", meta[2])
+                stamp = sec * 1000000 + us
+                if stamp < first or stamp - first > 1000000:
+                    first, count = stamp, 0
+                else:
+                    count += 1
+                    if stamp - first >= 250000:
+                        self.samples.append(round((stamp - first) / count / 1000, 2))
+                        first, count = stamp, 0

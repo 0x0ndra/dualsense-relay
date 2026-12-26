@@ -1,0 +1,9 @@
+[Unit]
+Description=Relay admin local socket
+[Socket]
+ListenStream=/run/switch-pad-admin.sock
+SocketMode=0600
+SocketUser=switch-pad-web
+RemoveOnStop=yes
+[Install]
+WantedBy=sockets.target

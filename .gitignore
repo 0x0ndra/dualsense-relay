@@ -1,0 +1,37 @@
+# Credentials, deployment state, and local launchers
+.env*
+*.env
+*.ini
+*.key
+*.pem
+*.webloc
+*.local
+clients
+pairings/
+bluetooth/
+*.log
+*.pcap*
+*.btsnoop
+*.snoop
+*.bts
+*.trace
+*.dump
+*.tar*
+*.zip
+*.png
+!docs/dashboard.png
+*.jpg
+*.jpeg
+*.webp
+# Local builds and editors
+build*/
+out/
+.cache/
+.ruff_cache/
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+.vscode/
+.idea/
+node_modules/

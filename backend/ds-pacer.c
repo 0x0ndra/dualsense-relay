@@ -1,0 +1,39 @@
+#include "ds-pacer.h"
+#include <string.h>
+
+/* Keep the most recent stick position, but preserve short button taps in order.
+ * Bound the queue so a stalled radio cannot replay a long sequence later. */
+void ds_change(DsPacer *p, const uint8_t *buttons, bool moved, int64_t now) {
+    if (moved && !p->stick_at) p->stick_at = now;
+    if (!buttons) return;
+    if (p->count == sizeof(p->edges) / sizeof(p->edges[0])) {
+        p->overflow += p->count;
+        p->count = 0;
+    }
+    DsEdge *edge = &p->edges[p->count++];
+    memcpy(edge->buttons, buttons, 3);
+    edge->at = now;
+}
+
+bool ds_due(const DsPacer *p, int64_t now, int64_t interval, int64_t minimum) {
+    if (!p->sent_at) return true;
+    if ((p->count || p->stick_at) && minimum && minimum < interval) interval = minimum;
+    return now - p->sent_at >= interval;
+}
+
+void ds_sent(DsPacer *p, int64_t now) {
+    int64_t start = p->stick_at;
+    if (p->count) {
+        if (!start || p->edges[0].at < start) start = p->edges[0].at;
+        p->count--;
+        memmove(p->edges, p->edges + 1, p->count * sizeof(p->edges[0]));
+    }
+    if (start) {
+        int64_t elapsed = now - start;
+        if (elapsed > p->max_us) p->max_us = elapsed;
+        p->total_us += elapsed;
+        p->changes++;
+    }
+    p->stick_at = 0;
+    p->sent_at = now;
+}

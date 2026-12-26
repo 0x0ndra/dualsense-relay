@@ -1,0 +1,183 @@
+#include "ds-wire.h"
+#include <string.h>
+
+/* Bluetooth HIDP transaction (0xa1/0xa2) is included in the Sony CRC. */
+static uint32_t crc32_hid(const uint8_t *p, size_t length) {
+    uint32_t crc = UINT32_MAX;
+    for (size_t i = 0; i < length; ++i) {
+        crc ^= p[i];
+        for (int bit = 0; bit < 8; ++bit)
+            crc = (crc >> 1) ^ ((crc & 1) ? 0xedb88320u : 0);
+    }
+    return ~crc;
+}
+
+static int read16(const uint8_t *p) {
+    return (int16_t)(p[0] | p[1] << 8);
+}
+
+static void put32(uint8_t *p, uint32_t n) {
+    for (int i = 0; i < 4; ++i) p[i] = (uint8_t)(n >> (8 * i));
+}
+
+bool ds_decode(const uint8_t *p, size_t size, DsInput *input) {
+    if (size < 11 || p[0] != 0xa1) return false;
+    bool extended = p[1] == 0x31;
+    if (extended) {
+        if (size != DS_PACKET_SIZE) return false;
+        uint8_t checksum[4];
+        put32(checksum, crc32_hid(p, 75));
+        if (memcmp(checksum, p + 75, 4)) return false;
+    } else if (p[1] != 0x01) return false;
+
+    const uint8_t *d = p + (extended ? 3 : 2);
+    *input = (DsInput){.extended = extended};
+    memcpy(input->sticks, d, 4);
+    memcpy(input->buttons, d + (extended ? 7 : 4), 3);
+    if (!extended) return true;
+
+    input->mute = (d[9] & 4) != 0;
+    unsigned level = d[52] & 15, status = d[52] >> 4;
+    if (status == 2 || level > 10) level = 10;
+    input->battery = (uint8_t)((level * 4 + 9) / 10 << 5);
+    if (status == 1) input->battery |= 0x10;
+
+    /* DS (+right,+up,+towards player) -> Pro (-Z,-X,+Y).
+     * Nominal scales: 8192 -> 4096 counts/g and 16 -> 13371/936 counts/(deg/s). */
+    static const int axis[3] = {2, 0, 1};
+    for (int i = 0; i < 3; ++i) {
+        int sign = i == 2 ? 1 : -1;
+        input->motion[i] = sign * read16(d + 21 + 2 * axis[i]) / 2;
+        input->motion[3+i] = sign * read16(d + 15 + 2 * axis[i]) * 13371 / (16 * 936);
+    }
+    return true;
+}
+
+void ds_record(DsMotion *h, const DsInput *input, int64_t now) {
+    if (!input->extended) return;
+    h->battery = input->battery;
+    h->valid = true;
+    DsSample *sample = &h->samples[h->next++ % DS_SAMPLES];
+    sample->time_us = now;
+    memcpy(sample->values, input->motion, sizeof(sample->values));
+}
+
+void ds_stream(const DsMotion *h, uint8_t out[50], bool imu, int64_t now, int64_t previous) {
+    if (!h->valid || (out[1] != 0x30 && out[1] != 0x21)) return;
+    out[3] = (out[3] & 15) | h->battery;
+    if (!imu || out[1] != 0x30) return;
+
+    /* Three chronological samples per report. Never repeat stale rotation on stalls. */
+    const DsSample *latest = &h->samples[(h->next - 1) % DS_SAMPLES];
+    if (now - latest->time_us > 30000) return;
+    int64_t step = previous && now - previous < 15000 ? (now - previous) / 3 : 5000;
+    for (int i = 0; i < 3; ++i) {
+        int64_t target = latest->time_us - (2 - i) * step;
+        const DsSample *best = latest;
+        for (int k = 1; k < DS_SAMPLES; ++k) {
+            const DsSample *s = &h->samples[(h->next - 1 - k) % DS_SAMPLES];
+            if (!s->time_us || now - s->time_us > 30000) break;
+            if (s->time_us + best->time_us < 2 * target) break;
+            best = s;
+        }
+        for (int j = 0; j < 6; ++j) {
+            uint16_t v = (uint16_t)best->values[j];
+            out[14 + 12*i + 2*j] = (uint8_t)v;
+            out[15 + 12*i + 2*j] = (uint8_t)(v >> 8);
+        }
+    }
+}
+
+/* Approximate the Pro amplitude curve using 8-bit anchor points, interpolating
+ * every four codes. Preserve silence, saturate above nominal full scale. */
+static int amplitude(int code) {
+    static const uint8_t curve[] = {
+        0,4,9,17,30,36,42,51,59,64,70,76,83,91,99,108,
+        117,128,140,152,166,181,197,215,235,255
+    };
+    if (code >= 100) return 255;
+    int i = code / 4;
+    return curve[i] + ((curve[i+1] - curve[i]) * (code % 4) + 2) / 4;
+}
+
+bool ds_rumble(const uint8_t *p, size_t size, int gain, DsEffects *fx) {
+    if (size < 11 || p[0] != 0xa2 ||
+        (p[1] != 0x10 && !(p[1] == 0x01 && size >= 12))) return false;
+    int low = 0, high = 0;
+    for (int i = 3; i <= 7; i += 4) {
+        int hi = amplitude(p[i+1] >> 1);
+        int lo = p[i+3] < 0x40 ? 0 : amplitude(2 * (p[i+3] - 0x40) + (p[i+2] >> 7));
+        if (hi > high) high = hi;
+        if (lo > low) low = lo;
+    }
+    fx->high = (uint8_t)(high * gain / 100);
+    fx->low = (uint8_t)(low * gain / 100);
+    return true;
+}
+
+static void trigger(uint8_t *p, const DsEffects *fx) {
+    int strength = fx->strength;
+    if (fx->profile == DS_OFF || !strength) {
+        p[0] = 0x05;
+        return;
+    }
+    if (fx->profile == DS_CLICK) {
+        p[0] = 0x25;
+        p[1] = (1 << 2) | (1 << 6);
+        p[3] = (uint8_t)(strength - 1);
+        return;
+    }
+    if (fx->profile == DS_REACTIVE) {
+        int peak = fx->low > fx->high ? fx->low : fx->high;
+        strength += ((8 - strength) * peak + 127) / 255;
+    }
+    p[0] = 0x21;
+    p[1] = 0xfc;  /* zones 2..9 */
+    p[2] = 0x03;
+    uint32_t forces = 0;
+    for (int i = 2; i < 10; ++i)
+        forces |= (uint32_t)(strength - 1) << (3 * i);
+    put32(p + 3, forces);
+}
+
+void ds_encode(const DsEffects *fx, uint8_t sequence, bool reset_leds, uint8_t out[DS_PACKET_SIZE]) {
+    static const uint8_t colors[DS_PROFILES][3] = {
+        {0, 0, 45}, {0, 44, 18}, {0, 36, 80}, {55, 0, 45}
+    };
+    memset(out, 0, DS_PACKET_SIZE);
+    out[0] = 0xa2;
+    out[1] = 0x31;
+    out[2] = (uint8_t)(sequence << 4);
+    out[3] = 0x10;
+    uint8_t *d = out + 4;
+    d[0] = 0x0f; /* compatible vibration + both triggers */
+    d[1] = reset_leds ? 0x08 : 0x14;
+    d[2] = fx->high;
+    d[3] = fx->low;
+    trigger(d + 10, fx);
+    trigger(d + 21, fx);
+    switch (fx->lights & 15) {
+        case 0: d[43] = 0; break;
+        case 1: d[43] = 0x04; break;
+        case 3: d[43] = 0x0a; break;
+        case 7: d[43] = 0x15; break;
+        case 15: d[43] = 0x1b; break;
+        default: d[43] = 0x1f; break;
+    }
+    if (fx->low_battery) d[44] = 80;
+    else memcpy(d + 44, colors[fx->profile], 3);
+    put32(out + 75, crc32_hid(out, 75));
+}
+
+/* Only a confirmed hold can disconnect. A lost release cannot arm a timer. */
+enum DsGesture ds_mute_action(int64_t *since, bool pressed, int64_t now) {
+    if (!*since) {
+        if (pressed) *since = now;
+        return DS_NONE;
+    }
+    int64_t elapsed = now - *since;
+    if (pressed && elapsed < 2000000) return DS_NONE;
+    *since = 0;
+    if (pressed) return DS_STANDBY;
+    return elapsed < 2000000 ? DS_NEXT_PROFILE : DS_NONE;
+}

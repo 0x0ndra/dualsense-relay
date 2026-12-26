@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Relay · Switch 2</title>
+    <meta name="theme-color" content="#101113" />
+    <link rel="icon" href="/mark.svg" />
+    <link rel="stylesheet" href="/style.css" />
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap bar">
+        <a class="brand" href="#overview"><img src="/mark.svg" width="38" alt="" />Relay</a>
+        <nav aria-label="Main navigation">
+          <a href="#overview"><i data-i="layout-dashboard"></i>Overview</a>
+          <a href="#devices"><i data-i="gamepad-2"></i>Devices</a>
+          <a href="#settings"><i data-i="sliders-horizontal"></i>Settings</a>
+        </nav>
+        <div class="host">
+          <span id="host"><b class="dot"></b>Bridge</span
+          ><button
+            class="round"
+            data-do="power"
+            aria-label="Bridge power"
+            title="Pause or resume the bridge"
+          >
+            <i data-i="power"></i>
+          </button>
+        </div>
+      </div>
+    </header>
+    <main class="wrap">
+      <div id="error" role="alert" hidden></div>
+      <section id="overview">
+        <div class="grid">
+          <article class="hero">
+            <div class="scope" aria-hidden="true"><div></div></div>
+            <div class="row">
+              <div>
+                <div class="tag" id="padStatus">Checking</div>
+                <h1>DualSense</h1>
+              </div>
+              <div id="battery" class="battery"></div>
+            </div>
+            <img class="pad" src="/controller.svg" alt="Wireless game controller" />
+            <div class="row bottom">
+              <span><i data-i="bluetooth"></i><span id="radio">Bluetooth</span></span
+              ><a href="#devices">Manage <i data-i="arrow-up-right"></i></a>
+            </div>
+          </article>
+          <article class="chart">
+            <div class="row">
+              <h2>
+                Input interval
+                <button class="plain" data-do="explain" aria-label="About the input interval">
+                  <i data-i="info"></i>
+                </button>
+              </h2>
+              <span class="tag" id="live"></span>
+            </div>
+            <div class="reading"><strong id="ms">–</strong> ms <span id="rate"></span></div>
+            <div class="plot">
+              <svg viewBox="0 0 400 95" preserveAspectRatio="none" aria-hidden="true">
+                <defs>
+                  <linearGradient id="tint" x1="0" x2="0" y1="0" y2="1">
+                    <stop stop-color="#bffb67" stop-opacity=".28" />
+                    <stop offset="1" stop-color="#bffb67" stop-opacity="0" />
+                  </linearGradient>
+                </defs>
+                <path id="area" fill="url(#tint)" />
+                <path
+                  id="trace"
+                  fill="none"
+                  stroke="#bdfa6a"
+                  vector-effect="non-scaling-stroke"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  stroke-width="2"
+                /></svg
+              ><span id="empty"></span>
+            </div>
+            <div class="row axis">
+              <span id="seconds"></span><span id="scale"></span><span>Now</span>
+            </div>
+          </article>
+          <article class="console">
+            <div class="row">
+              <div class="switch" aria-hidden="true">
+                <div><b>2</b></div>
+              </div>
+              <div class="grow">
+                <div class="tag" id="consoleStatus">Console</div>
+                <h2>Nintendo Switch 2</h2>
+                <small id="consoleHint">Pro Controller</small>
+              </div>
+              <a href="#devices" aria-label="Manage console"><i data-i="chevron-right"></i></a>
+            </div>
+          </article>
+        </div>
+        <div class="heading">
+          <h2>Controller feedback</h2>
+          <a href="#settings">Edit <i data-i="sliders-horizontal"></i></a>
+        </div>
+        <div class="quick">
+          <a href="#settings" data-focus="DS_RUMBLE"
+            ><span class="art"><i data-i="audio-lines"></i></span>
+            <div>Vibration<strong id="rumble">–</strong></div>
+            <i data-i="chevron-right"></i
+          ></a>
+          <a href="#settings" data-focus="DS_TRIGGER_MODE"
+            ><span class="art"
+              ><svg viewBox="0 0 32 32">
+                <path
+                  d="M5 8Q5 4 10 4h12q4 0 4 4v7q0 11-13 13h-2v-7q0-5-6-6zM5 10h21M19 15q0 5-4 7"
+                /></svg
+            ></span>
+            <div>L2 / R2 triggers<strong id="trigger">–</strong></div>
+            <i data-i="chevron-right"></i
+          ></a>
+          <a href="#settings" data-focus="DS_MOTION"
+            ><span class="art"
+              ><svg viewBox="0 0 32 32">
+                <ellipse cx="16" cy="16" rx="14" ry="6" />
+                <ellipse cx="16" cy="16" rx="7" ry="14" transform="rotate(32 16 16)" />
+                <circle cx="16" cy="16" r="2" fill="currentColor" /></svg
+            ></span>
+            <div>Gyroscope<strong id="motion">–</strong></div>
+            <i data-i="chevron-right"></i
+          ></a>
+        </div>
+      </section>
+      <section id="devices" hidden>
+        <h1>Devices</h1>
+        <div class="columns">
+          <article class="box">
+            <div class="row">
+              <h2><i data-i="gamepad-2"></i> Controllers</h2>
+              <button data-do="scan"><i data-i="plus"></i>Add</button>
+            </div>
+            <p>Save multiple controllers and select one for each session.</p>
+            <div id="pads"></div>
+          </article>
+          <article class="box">
+            <div class="row">
+              <h2><i data-i="monitor"></i> Console</h2>
+              <button data-do="console"><i data-i="plus"></i>Pair</button>
+            </div>
+            <p>The Pi appears as an original Nintendo Switch Pro Controller.</p>
+            <div id="console"></div>
+          </article>
+        </div>
+        <article class="box">
+          <div class="row">
+            <h2><i data-i="cpu"></i> Raspberry Pi 5</h2>
+            <strong id="service"></strong>
+          </div>
+          <p id="guide"></p>
+          <div class="actions">
+            <button data-do="power" id="toggle"></button
+            ><button data-do="restart"><i data-i="refresh-cw"></i>Reconnect</button>
+          </div>
+        </article>
+      </section>
+      <section id="settings" hidden>
+        <h1>Settings</h1>
+        <form id="settings-form">
+          <div class="columns">
+            <article class="box">
+              <h2><i data-i="vibrate"></i> Feedback</h2>
+              <label
+                >Vibration <output></output><input type="range" name="DS_RUMBLE" min="0" max="100"
+              /></label>
+              <label
+                >Default trigger profile<select name="DS_TRIGGER_MODE">
+                  <option value="0">Off</option>
+                  <option value="1">Resistance</option>
+                  <option value="2">Reactive</option>
+                  <option value="3">Click</option>
+                </select></label
+              >
+              <p id="modeHint"></p>
+              <label
+                >Trigger strength <output></output
+                ><input type="range" name="DS_TRIGGER_FORCE" min="0" max="8"
+              /></label>
+              <label>Vibrate on profile change<input type="checkbox" name="DS_CONFIRM" /></label>
+            </article>
+            <article class="box">
+              <h2><i data-i="gamepad-2"></i> Controls</h2>
+              <label>Gyroscope<input type="checkbox" name="DS_MOTION" /></label>
+              <p>Motion controls in games with gyro support.</p>
+              <label
+                >Stick dead zone <output></output
+                ><input type="range" name="DS_DEADZONE" min="1" max="64"
+              /></label>
+              <p>Increase this if the sticks drift when released.</p>
+              <label
+                >Idle timeout <output></output
+                ><input type="range" name="DS_IDLE_MINUTES" min="1" max="120"
+              /></label>
+              <p>Counts from the last button or stick movement.</p>
+            </article>
+          </div>
+          <div class="actions save">
+            <button type="button" data-do="defaults"><i data-i="rotate-ccw"></i>Defaults</button
+            ><button type="submit" class="primary">Save changes</button>
+          </div>
+        </form>
+        <article id="access" class="box" hidden>
+          <h2><i data-i="shield-check"></i> Additional devices</h2>
+          <p>
+            Copy the Tailscale IPv4 address from a trusted device. Anyone using it will have full
+            control of the bridge. Only the original admin device can change this list.
+          </p>
+          <form id="allow" class="actions">
+            <input
+              id="ip"
+              type="text"
+              inputmode="decimal"
+              placeholder="100.x.x.x"
+              aria-label="Tailscale IP address"
+              required
+              maxlength="15"
+            /><button><i data-i="plus"></i>Allow</button>
+          </form>
+          <div id="clients"></div>
+        </article>
+      </section>
+      <footer>
+        <span><i data-i="cpu"></i> Raspberry Pi 5</span><span id="state">Loading…</span
+        ><button class="plain" data-do="help"><i data-i="circle-help"></i> How to play</button>
+      </footer>
+    </main>
+    <dialog id="modal" aria-labelledby="modalTitle"></dialog>
+    <div id="toast" role="status" hidden></div>
+  </body>
+</html>
