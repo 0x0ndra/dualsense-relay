@@ -1,4 +1,4 @@
-# DualSense Relay
+# DualSense Relay for Nintendo Switch 2
 
 [![CI](https://github.com/0x0ndra/dualsense-relay/actions/workflows/ci.yml/badge.svg)](https://github.com/0x0ndra/dualsense-relay/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-GPLv3-blue)](LICENSE)
@@ -6,13 +6,15 @@
 
 Use a wireless DualSense on a Nintendo Switch 2 with a Raspberry Pi 5. The Pi handles both Bluetooth Classic connections on its built-in radio. No USB adapter or extra microcontroller is required.
 
-[Set up your Pi](docs/setup.md) · [Controls and tuning](docs/controls.md) · [Restore normal Bluetooth](docs/setup.md#restore-normal-bluetooth) · [Security](SECURITY.md)
+[Set up your Pi](docs/setup.md) · [Button map](docs/controls.md#button-map) · [Controls and tuning](docs/controls.md) · [Restore normal Bluetooth](docs/setup.md#restore-normal-bluetooth) · [Security](SECURITY.md)
 
 ![Relay dashboard with a wireless gamepad illustration, an input timing chart, console status and feedback settings](docs/dashboard.png)
 
 *Dashboard preview with simulated data. The graph measures the spacing of reports arriving at the Pi. End-to-end game latency requires a separate measurement.*
 
 ## What it does
+
+- **Look up any button.** Open the [interactive button map](docs/controls.md#button-map) and select either controller to see the matching input. You can also display Switch labels on the DualSense.
 
 - **Play without the dashboard.** Wake the console and press PS. Hold mute for two seconds to disconnect. The default idle timeout is ten minutes.
 - **Feel game feedback.** The bridge translates rumble intensity, drives the player LEDs, and generates four local trigger profiles. Tap mute to switch profiles.

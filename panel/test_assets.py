@@ -42,3 +42,35 @@ class Assets(unittest.TestCase):
             self.assertIn(key, page.ids)
         for asset in public.glob("*.svg"):
             ElementTree.parse(asset)
+
+    def test_map(self):
+        public = Path(__file__).parent / "public"
+        page = Page()
+        page.feed((public / "index.html").read_text())
+        self.assertEqual(page.ids["map"], "section")
+        for path in ("#map", "/map.js", "/map.css"):
+            self.assertIn(path, page.paths)
+        css = (public / "map.css").read_text()
+        for asset in ("controller.svg", "pro-pad.svg"):
+            self.assertIn("/" + asset, css)
+            self.assertTrue((public / asset).is_file())
+        script = (public / "map.js").read_text()
+        for key, source, target in [
+            ("circle", "○", "A"),
+            ("cross", "×", "B"),
+            ("square", "□", "Y"),
+            ("triangle", "△", "X"),
+            ("ps", "PS", "HOME"),
+            ("touch", "Touchpad", "Capture"),
+            ("options", "Options", "+"),
+            ("create", "Create", "−"),
+            ("l1", "L1", "L"),
+            ("r1", "R1", "R"),
+            ("l2", "L2", "ZL"),
+            ("r2", "R2", "ZR"),
+        ]:
+            with self.subTest(key=key):
+                row = r",\s*".join(
+                    re.escape(f'"{item}"') for item in (key, source, target)
+                )
+                self.assertRegex(script, r"\[\s*" + row)

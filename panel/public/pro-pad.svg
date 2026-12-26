@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 620 460" fill="none">
+  <title>Relay diagram of the Pro controller layout</title>
+  <defs>
+    <linearGradient id="top" x1=".2" y1="0" x2=".53" y2="1">
+      <stop stop-color="#5a5e63"/><stop offset=".34" stop-color="#393d43"/><stop offset=".84" stop-color="#26292f"/><stop offset="1" stop-color="#181a1d"/>
+    </linearGradient>
+    <linearGradient id="grip" x2="1" y2=".24">
+      <stop stop-color="#111216"/><stop offset=".28" stop-color="#393b41"/><stop offset=".96" stop-color="#101115"/>
+    </linearGradient>
+    <radialGradient id="rim" cx=".4" cy=".2" r=".75">
+      <stop stop-color="#494b50"/><stop offset=".8" stop-color="#222429"/><stop offset="1" stop-color="#121316"/>
+    </radialGradient>
+    <pattern id="dots" width="5" height="5" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r=".8" fill="#060708" opacity=".56"/>
+    </pattern>
+    <g id="handle">
+      <path d="M66 138Q70 83 107 77L166 72 184 112Z" fill="#131418" stroke="#484b51" stroke-width="3"/>
+      <path id="rubber" d="M62 179Q8 350 39 418Q69 470 111 414L188 308Z" fill="url(#grip)" stroke="#101115" stroke-width="4"/>
+      <path d="M62 179Q8 350 39 418Q69 470 111 414L188 308Z" fill="url(#dots)"/>
+    </g>
+    <g id="stick" stroke="#0f1012">
+      <circle r="62" fill="#41444a" stroke-width="3"/>
+      <circle r="55" fill="#16181c" stroke-width="2"/>
+      <circle r="46" fill="url(#rim)" stroke-width="3"/>
+      <circle r="40" stroke="#787e87" opacity=".5" stroke-dasharray="1.5 3" stroke-width="5"/>
+      <circle r="34" fill="url(#top)" stroke="#121316"/>
+    </g>
+    <g id="button">
+      <circle r="24" fill="#1e2025" stroke="#53565c" stroke-width="2"/>
+      <circle cy="-2" r="20" fill="url(#rim)" stroke="#15161a" stroke-width="2"/>
+    </g>
+    <g id="arrow" fill="#15171b">
+      <path d="M-9 -29 0 -41 9 -29Z"/>
+    </g>
+  </defs>
+  <use href="#handle"/><use href="#handle" transform="translate(620 0) scale(-1 1)"/>
+  <path d="M61 145Q82 91 142 91H478Q538 91 559 145L587 235Q574 285 510 354Q456 351 411 344Q310 333 209 344Q164 351 110 354Q46 285 33 235Z" fill="url(#top)" stroke="#15161a" stroke-width="5"/>
+  <path d="M46 196Q68 96 138 96H482Q552 96 574 196" stroke="#82868b" opacity=".6" stroke-width="2"/>
+  <path d="M306 110h8M303 115h14" stroke="#131416" stroke-linecap="round" stroke-width="3"/>
+  <use href="#stick" x="125" y="188"/><use href="#stick" x="407" y="275"/>
+  <g transform="translate(211 275)">
+    <path d="M-18 -51H18V-18H51V18H18V51H-18V18H-51V-18H-18Z" stroke="#111215" fill="url(#top)" stroke-width="5" stroke-linejoin="round"/>
+    <use href="#arrow"/><use href="#arrow" transform="rotate(90)"/><use href="#arrow" transform="rotate(180)"/><use href="#arrow" transform="rotate(270)"/>
+  </g>
+  <g fill="#e1e2e4" font-family="sans-serif" font-weight="bold" font-size="25" text-anchor="middle">
+    <use href="#button" x="490" y="137"/><text x="490" y="144">X</text>
+    <use href="#button" x="490" y="223"/><text x="490" y="230">B</text>
+    <use href="#button" x="447" y="180"/><text x="447" y="187">Y</text>
+    <use href="#button" x="533" y="180"/><text x="533" y="187">A</text>
+  </g>
+  <path d="M204 141H232M389 141H417M403 127V155" stroke="#131417" stroke-width="12" stroke-linecap="round"/>
+  <rect x="236" y="183" width="37" height="37" rx="8" fill="#191b1e" stroke="#5b5e63" stroke-width="2"/>
+  <circle cx="254.5" cy="201.5" r="11" fill="#111215"/>
+  <circle cx="365" cy="201" r="22" fill="url(#rim)" stroke="#848890" stroke-width="3"/>
+  <path d="M353 201L365 190 377 201V202H374V212H368V205H362V212H356V202H353Z" fill="#bcbfc3"/>
+  <g fill="#a5a9ae"><rect x="292" y="322" width="6" height="4" rx="1"/><rect x="302" y="322" width="6" height="4" rx="1"/><rect x="312" y="322" width="6" height="4" rx="1"/><rect x="322" y="322" width="6" height="4" rx="1"/></g>
+</svg>

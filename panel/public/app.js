@@ -35,7 +35,7 @@ const esc = (value) =>
     (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
   );
 function route() {
-  const pages = ["overview", "devices", "settings"];
+  const pages = ["overview", "map", "devices", "settings"];
   const page = pages.includes(location.hash.slice(1)) ? location.hash.slice(1) : pages[0];
   for (const name of pages) $(name).hidden = page !== name;
   document.querySelectorAll("nav a").forEach((a) => {

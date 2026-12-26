@@ -48,7 +48,9 @@ def main():
             print(f"{name}: unexpected local file")
             errors += 1
             continue
-        if name == "docs/dashboard.png" or name.endswith(".woff2"):
+        if name in {"docs/dashboard.png", "docs/button-map.png"} or name.endswith(
+            ".woff2"
+        ):
             continue
         for line_num, line in enumerate(path.read_bytes().splitlines(), 1):
             for rule, pattern in RULES.items():

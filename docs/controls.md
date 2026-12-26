@@ -4,6 +4,14 @@
 
 Wake your Switch 2, then press PS. The input path runs on the Pi without an open browser. Tap mute to change the trigger profile until the next session. Hold mute for two seconds to disconnect. The default idle timeout is ten minutes since the last button or stick change. Gyro movement alone does not reset it.
 
+## Button map
+
+Open **Button map** in the dashboard. Select a control on either drawing or in the list to highlight both ends. On narrow screens, switch between the two controller drawings with the tabs. Turn on **Switch labels on DualSense** to display the console prompts where your fingers go.
+
+![DualSense and Switch Pro controller layouts showing Circle mapped to A](button-map.png)
+
+The map works with the controller disconnected. It is a read-only guide. It does not sample live button presses, send input or change bindings. The mute button controls Relay itself.
+
 | DualSense | Switch action |
 | --- | --- |
 | Cross, Circle, Square, Triangle | B, A, Y, X |
@@ -12,6 +20,8 @@ Wake your Switch 2, then press PS. The input path runs on the Pi without an open
 | Create, Options | Minus, Plus |
 | PS | Home |
 | Touchpad click | Capture |
+| D-pad | Eight directions |
+| Left and right sticks | Corresponding stick movement and L3/R3 clicks |
 
 ## Feedback
 

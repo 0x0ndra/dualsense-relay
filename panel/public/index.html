@@ -3,11 +3,13 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Relay · Switch 2</title>
+    <title>DualSense Relay for Nintendo Switch 2</title>
     <meta name="theme-color" content="#101113" />
     <link rel="icon" href="/mark.svg" />
     <link rel="stylesheet" href="/style.css" />
     <script src="/app.js" defer></script>
+    <link rel="stylesheet" href="/map.css" />
+    <script src="/map.js" defer></script>
   </head>
   <body>
     <header>
@@ -15,6 +17,7 @@
         <a class="brand" href="#overview"><img src="/mark.svg" width="38" alt="" />Relay</a>
         <nav aria-label="Main navigation">
           <a href="#overview"><i data-i="layout-dashboard"></i>Overview</a>
+          <a href="#map"><i data-i="scan-line"></i>Button map</a>
           <a href="#devices"><i data-i="gamepad-2"></i>Devices</a>
           <a href="#settings"><i data-i="sliders-horizontal"></i>Settings</a>
         </nav>
@@ -131,6 +134,7 @@
           ></a>
         </div>
       </section>
+      <section id="map" hidden></section>
       <section id="devices" hidden>
         <h1>Devices</h1>
         <div class="columns">
