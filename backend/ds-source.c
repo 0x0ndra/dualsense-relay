@@ -40,6 +40,7 @@ static int adapter_index;
 DsPacer ds_pacer;
 static DsSourceHook on_change;
 static DsMotion motion;
+static DsControls controls;
 static DsEffects effects;
 static gboolean dirty, leds_reset;
 static gint64 connected_at, last_output, rumble_until, retry_at;
@@ -134,6 +135,14 @@ void ds_source_stats(void) {
              reports, extended_reports, invalid_reports, active_rumble, feedback_sent,
              (unsigned)effects.profile);
     log_event("dualsense", detail);
+    snprintf(detail, sizeof(detail),
+             "edges=%u avg_us=%" G_GINT64_FORMAT " max_us=%" G_GINT64_FORMAT " discarded=%u",
+             ds_pacer.button_count,
+             (gint64)(ds_pacer.button_count ? ds_pacer.button_total / ds_pacer.button_count : 0),
+             (gint64)ds_pacer.button_max, ds_pacer.overflow);
+    log_event("button_wait", detail);
+    ds_pacer.button_count = 0;
+    ds_pacer.button_total = ds_pacer.button_max = 0;
 }
 
 void ds_source_decorate(uint8_t out[50], gint64 now) {
@@ -203,7 +212,9 @@ static void drop(void) {
         send_effects(&off, FALSE);
     }
     motion = (DsMotion){0};
-    ds_pacer = (DsPacer){0};
+    ds_pacer = (DsPacer){.fast_buttons=ds_pacer.fast_buttons};
+    controls.clicked = false;
+    controls.pressed = 0;
     effects.high = effects.low = effects.lights = peak_high = peak_low = 0;
     vibrating = FALSE;
     confirm_until = 0;
@@ -278,6 +289,7 @@ static gboolean process_input(const uint8_t *packet, size_t size) {
             last_change = now;
         }
     }
+    if (enhanced) ds_controls(&controls, &input);
     return apply(input.sticks, input.buttons);
 }
 
@@ -322,6 +334,12 @@ gboolean ds_source_configure(const char *mac, ProState *controller, gint64 *rele
     enhanced = setting("DS_ENHANCED", 1, 0, 1);
     use_motion = enhanced && setting("DS_MOTION", 1, 0, 1);
     deadzone = setting("DS_DEADZONE", 8, 1, 64);
+    controls = (DsControls){
+        .left = setting("DS_PAD_LEFT", DS_L3, 0, DS_SHORTCUTS - 1),
+        .right = setting("DS_PAD_RIGHT", DS_R3, 0, DS_SHORTCUTS - 1),
+        .threshold = setting("DS_TRIGGER_POINT", 0, 0, 100),
+    };
+    ds_pacer.fast_buttons = setting("DS_FAST_BUTTONS", 1, 0, 1);
     return TRUE;
 }
 

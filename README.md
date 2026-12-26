@@ -15,7 +15,7 @@ Use a wireless DualSense on a Nintendo Switch 2 with a Raspberry Pi 5. The Pi ha
 ## What it does
 
 - **Look up any button.** Open the [interactive button map](docs/controls.md#button-map) and select either controller to see the matching input. You can also display Switch labels on the DualSense.
-
+- **Set two shortcuts.** Click the left or right third of the touchpad for L3 or R3. Pick other actions in Settings, adjust trigger activation and check button queue times in Devices.
 - **Play without the dashboard.** Wake the console and press PS. Hold mute for two seconds to disconnect. The default idle timeout is ten minutes.
 - **Feel game feedback.** The bridge translates rumble intensity, drives the player LEDs, and generates four local trigger profiles. Tap mute to switch profiles.
 - **Use motion controls.** Relay translates gyro and accelerometer data when a game requests motion input.
@@ -32,7 +32,7 @@ Use a wireless DualSense on a Nintendo Switch 2 with a Raspberry Pi 5. The Pi ha
 | Can two people play through Relay at once? | One active controller and one console. You can save and switch between devices. |
 | Is the feedback native PS5 haptics? | Rumble intensity and locally generated trigger resistance. No audio haptics or game-authored PS5 effects. |
 | Can it wake a sleeping Switch 2? | Wake the console first. |
-| What has been tested? | A real Pi 5, a standard DualSense and a Switch 2 using the onboard radio. The public installer and dashboard pairing flow still need independent hardware testing. |
+| What has been tested? | A real Pi 5, a standard DualSense and a Switch 2 using the onboard radio. Touchpad zones, adjustable activation and button priority have automated coverage and await in-game testing. The public installer and pairing flow still need independent hardware testing. |
 
 ## Get started
 

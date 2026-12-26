@@ -17,6 +17,9 @@ void ds_change(DsPacer *p, const uint8_t *buttons, bool moved, int64_t now) {
 
 bool ds_due(const DsPacer *p, int64_t now, int64_t interval, int64_t minimum) {
     if (!p->sent_at) return true;
+    /* A button edge can use the next slot earlier than analog motion.
+     * Zero minimum still requests strictly periodic reports. */
+    if (p->count && p->fast_buttons && minimum > 4000) minimum = 4000;
     if ((p->count || p->stick_at) && minimum && minimum < interval) interval = minimum;
     return now - p->sent_at >= interval;
 }
@@ -24,6 +27,10 @@ bool ds_due(const DsPacer *p, int64_t now, int64_t interval, int64_t minimum) {
 void ds_sent(DsPacer *p, int64_t now) {
     int64_t start = p->stick_at;
     if (p->count) {
+        int64_t wait = now - p->edges[0].at;
+        p->button_count++;
+        p->button_total += wait;
+        if (wait > p->button_max) p->button_max = wait;
         if (!start || p->edges[0].at < start) start = p->edges[0].at;
         p->count--;
         memmove(p->edges, p->edges + 1, p->count * sizeof(p->edges[0]));

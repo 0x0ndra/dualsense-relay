@@ -71,6 +71,48 @@ class Panel(unittest.TestCase):
         self.assertTrue(admin.jobs.info["error"])
         self.assertTrue(admin.console_key(NS).exists())
 
+    def test_controls_upgrade(self):
+        admin.command.return_value = ""
+        expected = dict(DS_PAD_LEFT=1, DS_PAD_RIGHT=2, DS_TRIGGER_POINT=0, DS_FAST_BUTTONS=1)
+        old = "".join(
+            line for line in admin.ENV.read_text().splitlines(True)
+            if line.partition("=")[0] not in expected
+        )
+        admin.ENV.write_text(old)
+        settings = admin.status()["settings"]
+        self.assertEqual(settings, {**SETTINGS, **expected})
+        self.assertEqual(admin.ENV.read_text(), old)
+        settings.update(DS_PAD_RIGHT=14, DS_TRIGGER_POINT=36, DS_FAST_BUTTONS=0)
+        admin.update(admin.checked_settings(settings))
+        self.assertEqual(admin.status()["settings"], settings)
+        self.assertEqual(admin.config()["GAMEPAD_MAC"], DS)
+        self.assertEqual(admin.config()["SWITCH_MAC"], NS)
+
+    def test_controls_limits(self):
+        for name, value in [
+            ("DS_PAD_LEFT", 15),
+            ("DS_PAD_RIGHT", -1),
+            ("DS_TRIGGER_POINT", 101),
+            ("DS_FAST_BUTTONS", 2),
+        ]:
+            with self.assertRaises(ValueError):
+                admin.checked_settings({**SETTINGS, name: value})
+
+    def test_performance(self):
+        logs = "t dualsense reports=1 trigger=2\nt button_wait edges=5 avg_us=1456 max_us=3220 discarded=0\nt source_trigger click"
+        self.assertEqual(
+            admin.parse_stats(logs), (3, dict(edges=5, avg=1456, max=3220, discarded=0))
+        )
+        self.assertEqual(
+            admin.parse_stats(logs + "\nt source_connected new"), (None, None)
+        )
+        self.assertEqual(
+            admin.parse_stats(
+                logs + "\nt button_wait edges=0 avg_us=0 max_us=0 discarded=0"
+            )[1]["edges"],
+            0,
+        )
+
     def test_strict_settings(self):
         for changes in (
             {"DS_RUMBLE": 101},

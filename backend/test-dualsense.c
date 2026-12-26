@@ -263,6 +263,131 @@ static void shared_radio(void) {
     close(control[1]);
 }
 
+/* Test-only report generator. Encode a finger in either Sony contact slot. */
+static void contact(uint8_t *p, int slot, unsigned x) {
+    p[35] = p[39] = 0x80;
+    uint8_t *d = p + 35 + 4*slot;
+    d[0] = 3;
+    d[1] = x;
+    d[2] = (x >> 8) | 0x10;
+    d[3] = 10;
+}
+
+static void seal(uint8_t *p) {
+    uint32_t sum = UINT32_MAX;
+    for (int i=0; i<75; ++i) {
+        sum ^= p[i];
+        for (int n=0; n<8; ++n)
+            sum = (sum & 1) ? (sum >> 1) ^ 0xedb88320u : sum >> 1;
+    }
+    for (int i=0; i<4; ++i) p[75+i] = ~sum >> (8*i);
+}
+
+static void shortcuts(void) {
+    uint8_t data[79];
+    memcpy(data, sample, 79);
+    data[12] = 2;
+    DsInput in;
+    DsControls c = {.left=DS_L3, .right=DS_R3};
+    const unsigned positions[] = {639,640,1279,1280,1919,1920};
+    const int zones[] = {-1,0,0,1,1,0};
+    for (int i=0; i<6; i++) {
+        contact(data,i%2,positions[i]);
+        seal(data);
+        g_assert_true(ds_decode(data,79,&in));
+        g_assert_cmpint(in.zone,==,zones[i]);
+    }
+    /* A moving finger can't change actions while held. */
+    contact(data,0,200);
+    seal(data);
+    g_assert_true(ds_decode(data,79,&in));
+    ds_controls(&c,&in);
+    g_assert_cmphex(in.buttons[1],==,64);
+    g_assert_cmphex(in.buttons[2],==,0);
+    contact(data,1,1500);
+    seal(data);
+    g_assert_true(ds_decode(data,79,&in));
+    ds_controls(&c,&in);
+    g_assert_cmphex(in.buttons[1],==,64);
+    data[12]=0;
+    seal(data);
+    g_assert_true(ds_decode(data,79,&in));
+    ds_controls(&c,&in);
+    g_assert_cmphex(in.buttons[1],==,0);
+    data[12]=2;
+    seal(data);
+    g_assert_true(ds_decode(data,79,&in));
+    ds_controls(&c,&in);
+    g_assert_cmphex(in.buttons[1],==,128);
+    /* Two fingers, or no finger, fall back to Capture. */
+    for (int i=0; i<2; ++i) {
+        data[35]=data[39]=i?128:0;
+        seal(data);
+        g_assert_true(ds_decode(data,79,&in));
+        c.clicked=false;
+        ds_controls(&c,&in);
+        g_assert_cmphex(in.buttons[2],==,2);
+    }
+    c.clicked=false;
+    c.right=DS_A;
+    in=(DsInput){.extended=true,.zone=1,.buttons={0x28,0,2}};
+    ds_controls(&c,&in);
+    g_assert_cmphex(in.buttons[0],==,0x68);
+    g_assert_cmphex(in.buttons[2],==,0);
+    c.left=DS_DISABLED;
+    c.clicked=false;
+    in=(DsInput){.extended=true,.zone=-1,.buttons={8,0,3}};
+    ds_controls(&c,&in);
+    g_assert_cmphex(in.buttons[2],==,1);
+}
+
+static void trigger_point(void) {
+    DsControls c={.threshold=20};
+    const int travel[][3]={{50,51,8},{51,48,12},{42,40,4},{0,0,0}};
+    for(unsigned i=0; i<G_N_ELEMENTS(travel); i++) {
+        DsInput in={.extended=true,.travel={travel[i][0],travel[i][1]},.buttons={8,15,0}};
+        ds_controls(&c,&in);
+        g_assert_cmpint(in.buttons[1],==,travel[i][2]+3);
+    }
+    c.threshold=0;
+    DsInput normal={.extended=true,.buttons={8,4,0}};
+    ds_controls(&c,&normal);
+    g_assert_cmphex(normal.buttons[1],==,4);
+    c.threshold=1;
+    DsInput tiny={.extended=true,.travel={3,0}};
+    ds_controls(&c,&tiny);
+    g_assert_cmphex(tiny.buttons[1],==,4);
+    tiny.travel[0]=0;
+    ds_controls(&c,&tiny);
+    g_assert_cmphex(tiny.buttons[1],==,0);
+    c.threshold=100;
+    DsInput full={.extended=true,.travel={255,254}};
+    ds_controls(&c,&full);
+    g_assert_cmphex(full.buttons[1],==,4);
+    DsInput simple={.buttons={8,8,2}};
+    ds_controls(&c,&simple);
+    g_assert_cmphex(simple.buttons[1],==,8);
+    g_assert_cmphex(simple.buttons[2],==,2);
+}
+
+static void button_priority(void) {
+    DsPacer p={.fast_buttons=true};
+    uint8_t buttons[3]={8};
+    ds_sent(&p,10000);
+    ds_change(&p,NULL,true,10500);
+    g_assert_false(ds_due(&p,14000,15000,6000));
+    ds_change(&p,buttons,false,11900);
+    g_assert_false(ds_due(&p,13999,15000,6000));
+    g_assert_true(ds_due(&p,14000,15000,6000));
+    g_assert_false(ds_due(&p,14000,15000,0));
+    ds_sent(&p,14000);
+    g_assert_cmpuint(p.button_count,==,1);
+    g_assert_cmpint(p.button_total,==,2100);
+    g_assert_cmpint(p.button_max,==,2100);
+    g_assert_cmpint(p.total_us,==,3500);
+    g_assert_false(ds_due(&p,20000,15000,6000));
+}
+
 static void gestures(void) {
     int64_t since = 0;
     g_assert_cmpint(ds_mute_action(&since,false,10), ==, DS_NONE);
@@ -291,5 +416,8 @@ int main(int argc, char **argv) {
     g_test_add_func("/ds/shared-radio",shared_radio);
     g_test_add_func("/ds/window",window);
     g_test_add_func("/ds/gestures",gestures);
+    g_test_add_func("/ds/shortcuts",shortcuts);
+    g_test_add_func("/ds/trigger-point",trigger_point);
+    g_test_add_func("/ds/button-priority",button_priority);
     return g_test_run();
 }

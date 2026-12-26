@@ -10,6 +10,9 @@ typedef struct {
 typedef struct {
     DsEdge edges[4];
     unsigned count, overflow, busy, changes;
+    bool fast_buttons;
+    unsigned button_count;
+    int64_t button_total, button_max;
     int64_t stick_at, total_us, max_us, sent_at;
 } DsPacer;
 

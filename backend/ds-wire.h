@@ -8,10 +8,26 @@ enum DsProfile { DS_OFF, DS_RESIST, DS_REACTIVE, DS_CLICK, DS_PROFILES };
 
 typedef struct {
     uint8_t sticks[4], buttons[3];
+    uint8_t travel[2];
+    int8_t zone; /* -1 left, 0 center or ambiguous, 1 right */
     bool extended, mute;
     uint8_t battery;
     int16_t motion[6];  /* Switch coordinates, accel then gyro */
 } DsInput;
+
+enum DsShortcut {
+    DS_CAPTURE, DS_L3, DS_R3, DS_MINUS, DS_PLUS, DS_L, DS_R, DS_ZL, DS_ZR,
+    DS_A, DS_B, DS_X, DS_Y, DS_HOME, DS_DISABLED, DS_SHORTCUTS
+};
+
+typedef struct {
+    enum DsShortcut left, right, held;
+    unsigned threshold;
+    bool clicked;
+    uint8_t pressed;
+} DsControls;
+
+void ds_controls(DsControls *controls, DsInput *input);
 
 typedef struct {
     int64_t time_us;

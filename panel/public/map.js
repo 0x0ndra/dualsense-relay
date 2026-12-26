@@ -120,8 +120,8 @@
       [310, 148],
       [255, 201],
       t(
-        "Click the touchpad to take a screenshot.",
-        "Stisknutím touchpadu pořídíš snímek obrazovky.",
+        "Click the center third of the touchpad to take a screenshot.",
+        "Stiskni prostřední třetinu touchpadu pro snímek obrazovky.",
       ),
     ],
     [
@@ -210,6 +210,7 @@
       <div class="map-pair" role="status" aria-atomic="true"></div>
       ${diagram("pro")}
     </article>
+    <div class="map-zones"><b>Touchpad</b><a href="${cs ? "#nastaveni" : "#settings"}" data-focus="DS_PAD_LEFT">${t("Edit shortcuts", "Upravit zkratky")}</a></div>
     <div class="map-groups"></div>`;
 
   const stage = view.querySelector(".map-stage");
@@ -217,6 +218,18 @@
   const toggle = view.querySelector(".map-labels");
   const table = view.querySelector(".map-groups");
   const controls = [];
+  const zones = ["padleft", "padright"].map((id, i) => ({
+    id,
+    source: i ? t("Right", "Vpravo") : t("Left", "Vlevo"),
+    from: i ? t("Right click", "Stisk vpravo") : t("Left click", "Stisk vlevo"),
+    ds: [i ? 372 : 248, 148],
+    target: i ? "R3" : "L3",
+    to: i ? "R3" : "L3",
+    group: -1,
+    proKey: i ? "rs" : "ls",
+    pro: true,
+    tip: t("Click the outer third of the touchpad.", "Stiskni krajní třetinu touchpadu."),
+  }));
   let chosen = entries[0];
   let shown;
   function bind(node, entry) {
@@ -249,7 +262,7 @@
   }
   for (const side of ["ds", "pro"]) {
     const board = view.querySelector("." + side + " .map-pad");
-    for (const entry of entries) {
+    for (const entry of side === "ds" ? [...entries, ...zones] : entries) {
       if (!entry[side]) continue;
       const [x, y] = entry[side];
       const hit = document.createElement("button");
@@ -261,7 +274,7 @@
       if (entry.group === 0) hit.classList.add("face");
       const key = side === "ds" ? entry.source : entry.target;
       const alternate = {
-        touch: "Capture",
+        touch: "◉",
         ps: "HOME",
         create: "−",
         options: "+",
@@ -275,6 +288,36 @@
       board.append(hit);
     }
   }
+  const zoneList = view.querySelector(".map-zones");
+  for (const item of [zones[0], entries.find((e) => e.id === "touch"), zones[1]]) {
+    const button = document.createElement("button");
+    button.innerHTML =
+      (item.id === "touch" ? t("Center", "Střed") : item.source) +
+      arrow +
+      "<strong>" +
+      item.target +
+      "</strong>";
+    zoneList.insertBefore(button, zoneList.querySelector("a"));
+    bind(button, item);
+  }
+  document.addEventListener("relay-shortcuts", ({ detail }) => {
+    for (const [i, entry] of zones.entries()) {
+      const [name, key] = detail[i];
+      entry.target = entry.to = name;
+      entry.proKey = key;
+      entry.pro = Boolean(key);
+      for (const [node, item] of controls) {
+        if (item !== entry) continue;
+        node.setAttribute("aria-label", entry.from + " → " + name);
+        const title = node.querySelector("strong");
+        if (title) title.textContent = name;
+        else node.querySelector("b").dataset.alt = key === "touch" ? "◉" : name;
+      }
+    }
+    const current = shown || chosen;
+    shown = null;
+    show(current);
+  });
   groups.forEach((name, group) => {
     const card = document.createElement("article");
     card.innerHTML = "<h2>" + name + "</h2>";
@@ -282,7 +325,11 @@
       const row = document.createElement("button");
       row.className = "map-row";
       const source =
-        group === 0 ? '<b class="map-symbol">' + entry.source + "</b>" + entry.from : entry.source;
+        entry.id === "touch"
+          ? t("Center click", "Střed plochy")
+          : group === 0
+            ? '<b class="map-symbol">' + entry.source + "</b>" + entry.from
+            : entry.source;
       const target = entry.id === "ls" || entry.id === "rs" ? entry.to : entry.target;
       row.innerHTML = "<span>" + source + "</span>" + arrow + "<strong>" + target + "</strong>";
       bind(row, entry);
@@ -294,7 +341,10 @@
     if (shown === entry) return;
     shown = entry;
     for (const [button, key] of controls)
-      button.setAttribute("aria-pressed", String(key === entry));
+      button.setAttribute(
+        "aria-pressed",
+        String(key === entry || (key.id === entry.proKey && !!button.closest(".pro"))),
+      );
     const keycap = (value, side) =>
       '<b class="map-key ' + side + (value.length > 2 ? " word" : "") + '">' + value + "</b>";
     const destination = entry.id === "ls" || entry.id === "rs" ? entry.to : entry.target;

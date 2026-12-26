@@ -22,6 +22,7 @@ jobs:
           for f in deploy/*.sh panel/*.sh tools/*.sh; do bash -n "$f"; done
           node --check panel/public/app.js
           node --check panel/public/map.js
+          node --check panel/public/shortcuts.js
           /usr/bin/python3 -B -m unittest discover -s panel -v
           /usr/bin/python3 -B -m unittest discover -s tools -v
           dbus-run-session -- /usr/bin/python3 -B panel/check_agent.py

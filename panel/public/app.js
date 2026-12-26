@@ -10,6 +10,7 @@ const hints = [
   "Adds a short tactile click.",
 ];
 const defaults = {
+  ...relayControls.initial,
   DS_TRIGGER_MODE: 2,
   DS_TRIGGER_FORCE: 2,
   DS_RUMBLE: 85,
@@ -156,7 +157,7 @@ function devices(s) {
   );
 }
 function fill(values) {
-  for (const [key, value] of Object.entries(values)) {
+  for (const [key, value] of Object.entries({ ...relayControls.initial, ...values })) {
     const input = form.elements[key];
     if (input.type === "checkbox") input.checked = !!value;
     else input.value = value;
@@ -169,6 +170,7 @@ function refreshForm() {
       el.value +
       ({ DS_RUMBLE: " %", DS_TRIGGER_FORCE: " / 8", DS_IDLE_MINUTES: " min" }[el.name] || "");
   }
+  relayControls.refresh();
   text("modeHint", hints[form.elements.DS_TRIGGER_MODE.value]);
 }
 function render(s) {
@@ -219,6 +221,7 @@ function render(s) {
   text("rumble", s.settings.DS_RUMBLE + " %");
   text("trigger", profiles[s.profile ?? s.settings.DS_TRIGGER_MODE]);
   text("motion", s.settings.DS_MOTION ? "On" : "Off");
+  relayControls.render(s);
   devices(s);
   if (!dirty && document.activeElement?.form !== form) fill(s.settings);
   job(s.job);

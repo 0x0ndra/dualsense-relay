@@ -27,7 +27,7 @@ index 78b84eb..4523285 100644
 +  ['test-dualsense.c', 'ds-wire.c', 'ds-pacer.c', 'ds-source.c', 'link-tune.c', 'protocol.c'],
 +  dependencies: [gio, bt]))
 diff --git a/poc/pro-controller.c b/poc/pro-controller.c
-index c2da0d1..b5ec1fc 100644
+index c2da0d1..3b4069a 100644
 --- a/poc/pro-controller.c
 +++ b/poc/pro-controller.c
 @@ -1,6 +1,10 @@
@@ -41,7 +41,7 @@ index c2da0d1..b5ec1fc 100644
  #include <gio/gio.h>
  #include <glib-unix.h>
  #include <bluetooth/bluetooth.h>
-@@ -168,7 +172,16 @@ static void apply_controller_colors(void) {
+@@ -168,7 +172,21 @@ static void apply_controller_colors(void) {
  }
  
  static unsigned sent, received;
@@ -50,8 +50,13 @@ index c2da0d1..b5ec1fc 100644
 +static gint64 min_interval_us=6000;
 +static LinkWindow radio;
 +static int radio_fd=-1;
++static guint radio_watch;
 +
 +static void stop_window(void) {
++    if(radio_watch) {
++        g_source_remove(radio_watch);
++        radio_watch=0;
++    }
 +    if(radio_fd>=0) close(radio_fd);
 +    radio_fd=-1;
 +    radio=(LinkWindow){0};
@@ -59,7 +64,7 @@ index c2da0d1..b5ec1fc 100644
  static gint64 release_at,next_report_at,slow_exit_until;
  static gboolean slow_input_frequency,saw_interrupt_output;
  typedef struct { char *event, *detail; } PendingLog;
-@@ -891,6 +904,18 @@ static gboolean pairing_load_into_kernel(const char *remote) {
+@@ -891,6 +909,18 @@ static gboolean pairing_load_into_kernel(const char *remote) {
      request.key_count=htobs(1);
      memcpy(&request.key,&key,sizeof(key));
  
@@ -78,7 +83,7 @@ index c2da0d1..b5ec1fc 100644
      /*
       * HCI_CHANNEL_CONTROL is not a connected socket. BlueZ's own MGMT
       * implementation writes commands with writev()/write(), not send().
-@@ -900,7 +925,7 @@ static gboolean pairing_load_into_kernel(const char *remote) {
+@@ -900,7 +930,7 @@ static gboolean pairing_load_into_kernel(const char *remote) {
      ssize_t written;
  
      do {
@@ -87,7 +92,7 @@ index c2da0d1..b5ec1fc 100644
      } while(written<0 && errno==EINTR);
  
      /*
-@@ -1235,6 +1260,9 @@ static void reset_link(void) {
+@@ -1235,6 +1265,9 @@ static void reset_link(void) {
  
      peer[0]=0;
      initialized=FALSE;
@@ -97,7 +102,7 @@ index c2da0d1..b5ec1fc 100644
      next_report_at=0;
      slow_exit_until=0;
      slow_input_frequency=FALSE;
-@@ -1249,6 +1277,7 @@ static void reset_link(void) {
+@@ -1249,6 +1282,7 @@ static void reset_link(void) {
      log_event("link_closed",reconnect_mode
          ?"Paired Switch disconnected; start Reconnect again to initiate a new connection"
          :"Initial pairing link closed");
@@ -105,7 +110,7 @@ index c2da0d1..b5ec1fc 100644
  
      if(rejected_before_hid) {
          /* Preserve the same discoverable/Pairable settings from the V5
-@@ -1297,10 +1326,18 @@ static void reset_link(void) {
+@@ -1297,10 +1331,32 @@ static void reset_link(void) {
  static uint8_t timer_byte(void) {return (uint8_t)(g_get_monotonic_time()/5000);}
  static gboolean send_report(const uint8_t out[50],size_t length) {
      ssize_t n=send(channels[1],out,length,MSG_DONTWAIT|MSG_NOSIGNAL);
@@ -119,13 +124,27 @@ index c2da0d1..b5ec1fc 100644
      log_event("hid_send_error",strerror(errno));return FALSE;
  }
 +static gboolean tick(gpointer unused);
++/* Arm only when a report is waiting for radio capacity. Keep the 1 ms
++ * timer as a fallback if the controller does not report a completion. */
++static gboolean slot_available(gint fd,GIOCondition cond,gpointer unused) {
++    (void)unused;
++    radio_watch=0;
++    if(fd!=radio_fd) return G_SOURCE_REMOVE;
++    if(cond&(G_IO_ERR|G_IO_HUP|G_IO_NVAL)) {
++        log_event("window_error","Completion monitor unavailable; using timer");
++        stop_window();
++    } else if(initialized && radio.deferring) {
++        tick(NULL);
++    }
++    return G_SOURCE_REMOVE;
++}
 +static void source_input(void) {
 +    if(initialized && !slow_input_frequency) tick(NULL);
 +}
  static gboolean receive_packet(gint fd,GIOCondition cond,gpointer user) {
      int index=GPOINTER_TO_INT(user);
      if(cond&(G_IO_HUP|G_IO_ERR|G_IO_NVAL)) {watches[index]=0;reset_link();return G_SOURCE_REMOVE;}
-@@ -1315,10 +1352,12 @@ static gboolean receive_packet(gint fd,GIOCondition cond,gpointer user) {
+@@ -1315,10 +1371,12 @@ static gboolean receive_packet(gint fd,GIOCondition cond,gpointer user) {
                  :"First Switch interrupt report received; pairing cadence is now 15 Hz");
      }
      received++;
@@ -142,7 +161,7 @@ index c2da0d1..b5ec1fc 100644
      if(!index) {
          /* SET_PROTOCOL / SET_IDLE acknowledge on the HID control channel. */
          if((in[0]&0xf0)==0x70 || (in[0]&0xf0)==0x90) {
-@@ -1327,22 +1366,46 @@ static gboolean receive_packet(gint fd,GIOCondition cond,gpointer user) {
+@@ -1327,22 +1385,46 @@ static gboolean receive_packet(gint fd,GIOCondition cond,gpointer user) {
          return G_SOURCE_CONTINUE;
      }
      if(pro_reply(&state,in,(size_t)n,timer_byte(),out)) {
@@ -190,7 +209,7 @@ index c2da0d1..b5ec1fc 100644
      return G_SOURCE_CONTINUE;
  }
  /*
-@@ -2018,6 +2081,7 @@ static gboolean accept_peer(gint fd,GIOCondition cond,gpointer user) {
+@@ -2018,6 +2100,7 @@ static gboolean accept_peer(gint fd,GIOCondition cond,gpointer user) {
      int client=accept4(fd,(struct sockaddr *)&addr,&size,SOCK_NONBLOCK|SOCK_CLOEXEC);
      if(client<0) return G_SOURCE_CONTINUE;
      char address[18];ba2str(&addr.l2_bdaddr,address);
@@ -198,7 +217,7 @@ index c2da0d1..b5ec1fc 100644
      if(channels[index]>=0 || (peer[0] && strcmp(peer,address))) {
          log_event("peer_rejected",address);close(client);return G_SOURCE_CONTINUE;
      }
-@@ -2044,6 +2108,46 @@ static gboolean accept_peer(gint fd,GIOCondition cond,gpointer user) {
+@@ -2044,6 +2127,46 @@ static gboolean accept_peer(gint fd,GIOCondition cond,gpointer user) {
      }
      return G_SOURCE_CONTINUE;
  }
@@ -245,7 +264,7 @@ index c2da0d1..b5ec1fc 100644
  static gboolean tick(gpointer unused) {
      (void)unused;
      if(pro_control_expired(desktop)) {
-@@ -2090,13 +2194,31 @@ static gboolean tick(gpointer unused) {
+@@ -2090,13 +2213,33 @@ static gboolean tick(gpointer unused) {
                  "Change Grip/Order transition complete; switching to normal report cadence");
          }
  
@@ -259,6 +278,8 @@ index c2da0d1..b5ec1fc 100644
 +                stop_window();
 +            } else {
 +                due=link_window_ready(&radio,ds_pacer.count>0,now);
++                if(!due && !radio_watch && (ds_pacer.count || ds_pacer.stick_at))
++                    radio_watch=g_unix_fd_add(radio_fd,G_IO_IN,slot_available,NULL);
 +            }
 +        }
 +        if(due) {
@@ -280,7 +301,7 @@ index c2da0d1..b5ec1fc 100644
                  gint64 interval;
  
                  if(slow_input_frequency) {
-@@ -2109,13 +2231,17 @@ static gboolean tick(gpointer unused) {
+@@ -2109,13 +2252,17 @@ static gboolean tick(gpointer unused) {
                          interval=saw_interrupt_output ? 66667 :
                              controller_type==CONTROLLER_PRO ? 100000 : 1000000;
                  } else
@@ -300,7 +321,7 @@ index c2da0d1..b5ec1fc 100644
      pro_control_update(desktop,mock_mode?"Simulation":peer,
                         mock_mode || initialized,sent,received);
      return G_SOURCE_CONTINUE;
-@@ -2124,16 +2250,34 @@ static void status_event(void) {
+@@ -2124,16 +2271,34 @@ static void status_event(void) {
      const char *phase=!peer[0]?(reconnect_mode?"reconnect":"waiting"):
          !saw_interrupt_output?(reconnect_mode?"reconnect-handshake":"pairing-10hz"):
          slow_input_frequency?(reconnect_mode?"reconnect-15hz":"grip-order-15hz"):"normal";
@@ -339,7 +360,7 @@ index c2da0d1..b5ec1fc 100644
       * detailed packet tracing. A disconnected Joy-Con stays quiet. */
      if(verbose_traffic || peer[0])status_event();
      return G_SOURCE_CONTINUE;
-@@ -3445,11 +3589,23 @@ int main(int argc,char **argv) {
+@@ -3445,11 +3610,23 @@ int main(int argc,char **argv) {
              g_strlcpy(reconnect_peer,argv[++i],sizeof(reconnect_peer));
              reconnect_mode=TRUE;
          }
@@ -364,7 +385,7 @@ index c2da0d1..b5ec1fc 100644
      }
      int result=1,dd=-1;uint8_t old_class[3]={0};gboolean have_class=FALSE;
      GVariant *saved[6]={0};const char *keys[]={"Powered","Alias","Pairable","Discoverable","PairableTimeout","DiscoverableTimeout"};
-@@ -3494,6 +3650,7 @@ int main(int argc,char **argv) {
+@@ -3494,6 +3671,7 @@ int main(int argc,char **argv) {
  
      uint8_t mac[6];for(int i=0;i<6;i++) mac[i]=local.b[5-i];
      controller_init(&state,controller_type,mac);
@@ -372,7 +393,7 @@ index c2da0d1..b5ec1fc 100644
      apply_controller_colors();
  
      if(controller_type==CONTROLLER_PRO) {
-@@ -3628,7 +3785,14 @@ int main(int argc,char **argv) {
+@@ -3628,7 +3806,14 @@ int main(int argc,char **argv) {
              reconnect_peer);
          log_event("ready",ready);
  
@@ -388,7 +409,7 @@ index c2da0d1..b5ec1fc 100644
              goto cleanup;
      } else {
          /*
-@@ -3736,7 +3900,11 @@ int main(int argc,char **argv) {
+@@ -3736,7 +3921,11 @@ int main(int argc,char **argv) {
              pro_control_log(desktop,item->event,item->detail);pending_log_free(item);
          }
      }
@@ -401,7 +422,7 @@ index c2da0d1..b5ec1fc 100644
      if(dual_classic_joycon_pair() && !reconnect_mode) {
          /* The two independent backends can start in either order. Observe
           * any post-SDP BlueZ device-class reconfiguration on each adapter. */
-@@ -3745,10 +3913,11 @@ int main(int argc,char **argv) {
+@@ -3745,10 +3934,11 @@ int main(int argc,char **argv) {
          pair_cod_guard(NULL);
          pair_cod_guard_source=g_timeout_add(400,pair_cod_guard,NULL);
      }
@@ -415,7 +436,7 @@ index c2da0d1..b5ec1fc 100644
      g_main_loop_run(loop);g_io_channel_unref(io);g_main_loop_unref(loop);result=0;
  cleanup:
      shutting_down=TRUE;
-@@ -3765,6 +3934,7 @@ cleanup:
+@@ -3765,6 +3955,7 @@ cleanup:
  
      pro_control_free(desktop);desktop=NULL;
      if(err) {log_event("error",err->message);g_error_free(err);}

@@ -33,6 +33,15 @@ LIMITS = dict(
     DS_DEADZONE=(1, 64),
     DS_IDLE_MINUTES=(1, 120),
 )
+LIMITS.update(
+    DS_PAD_LEFT=(0, 14),
+    DS_PAD_RIGHT=(0, 14),
+    DS_TRIGGER_POINT=(0, 100),
+    DS_FAST_BUTTONS=(0, 1),
+)
+EXTRA_DEFAULTS = dict(
+    DS_PAD_LEFT=1, DS_PAD_RIGHT=2, DS_TRIGGER_POINT=0, DS_FAST_BUTTONS=1
+)
 PROFILES = ["off", "resistance", "reactive", "click"]
 meter = Meter()
 
@@ -134,7 +143,7 @@ def links():
     }
 
 
-def profile():
+def performance():
     logs = command(
         "journalctl",
         "-u",
@@ -147,15 +156,36 @@ def profile():
         "--no-pager",
         check=False,
     )
+    return parse_stats(logs)
+
+
+def parse_stats(logs):
+    profile = wait = None
     for line in reversed(logs.splitlines()):
-        if " source_trigger " in line and line.split()[-1] in PROFILES:
-            return PROFILES.index(line.split()[-1])
-        match = re.search(r" dualsense reports=.* trigger=([0-3])\b", line)
-        if match:
-            return int(match[1])
-        if " source_connected " in line or " source_listening " in line:
+        if (
+            " source_connected " in line
+            or " source_listening " in line
+            or " source_closed " in line
+        ):
             break
-    return None
+        if wait is None:
+            match = re.search(
+                r" button_wait edges=(\d+) avg_us=(\d+) max_us=(\d+) discarded=(\d+)",
+                line,
+            )
+            if match:
+                wait = dict(
+                    zip(("edges", "avg", "max", "discarded"), map(int, match.groups()))
+                )
+        if profile is None:
+            if " source_trigger " in line and line.split()[-1] in PROFILES:
+                profile = PROFILES.index(line.split()[-1])
+            match = re.search(r" dualsense reports=.* trigger=([0-3])\b", line)
+            if match:
+                profile = int(match[1])
+        if profile is not None and wait is not None:
+            break
+    return profile, wait
 
 
 class Jobs:
@@ -421,6 +451,7 @@ def status():
     devices = sorted(p.name for p in BLUEZ.glob("*") if pad(p.name))
     connected = links()
     active = command("systemctl", "is-active", UNIT, check=False).strip() == "active"
+    profile, wait = performance() if ds in connected and active else (None, None)
     data = meter.snapshot(connected.get(ds) if active else None)
     return dict(
         pads=devices,
@@ -432,8 +463,9 @@ def status():
         active=active,
         paused=PAUSE.exists(),
         job=jobs.info,
-        settings={k: int(cfg[k]) for k in LIMITS},
-        profile=profile() if ds in connected and active else None,
+        settings={k: int(cfg.get(k, EXTRA_DEFAULTS.get(k))) for k in LIMITS},
+        profile=profile,
+        buttonWait=wait,
         **data,
     )
 

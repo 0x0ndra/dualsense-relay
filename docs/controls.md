@@ -19,9 +19,15 @@ The map works with the controller disconnected. It is a read-only guide. It does
 | L2, R2 | Digital ZL, ZR |
 | Create, Options | Minus, Plus |
 | PS | Home |
-| Touchpad click | Capture |
+| Touchpad click, left / center / right | L3 / Capture / R3 by default |
 | D-pad | Eight directions |
 | Left and right sticks | Corresponding stick movement and L3/R3 clicks |
+
+## Touchpad and trigger settings
+
+Choose **Edit shortcuts** below the controller drawings. Press the touchpad with one finger. The action stays held until the click is released, even if the finger moves. Touch alone does nothing. With two contacts or no valid position, a click sends Capture. Select Capture on both sides to restore the original behavior. Selecting Off disables that side.
+
+The L2/R2 slider changes how far you need to pull before ZL/ZR activates. Zero keeps the hardware switches. At higher settings the release point sits slightly below the activation point to prevent repeated presses near the boundary. This setting is independent of trigger resistance. Both shortcuts and the adjustable threshold require extended DualSense reports.
 
 ## Feedback
 
@@ -53,11 +59,19 @@ Use **Settings** for normal adjustments. Saving restarts the running bridge. For
 | SWITCH_PRIORITY | 1 | Vendor-specific priority hint for the onboard radio |
 | SWITCH_TX_WINDOW | 2 | Limit pending console reports, 2–6. Zero selects timer pacing. |
 | REPORT_INTERVAL_US | 15000 | Periodic report interval |
-| CHANGE_INTERVAL_US | 6000 | Minimum spacing between change-driven reports. Zero disables early sends. |
+| CHANGE_INTERVAL_US | 6000 | Normal change-driven spacing in microseconds. Zero disables all early sends. |
+| DS_FAST_BUTTONS | 1 | Allow button changes after 4 ms when early sends are enabled. Zero uses the same spacing as stick movements. |
+| DS_TRIGGER_POINT | 0 | Original trigger switches or 1–100 percent of trigger travel |
+| DS_PAD_LEFT | 1 | Left touchpad action |
+| DS_PAD_RIGHT | 2 | Right touchpad action |
+
+For manual configuration the action IDs are 0 Capture, 1 L3, 2 R3, 3 Minus, 4 Plus, 5 L, 6 R, 7 ZL, 8 ZR, 9 A, 10 B, 11 X, 12 Y, 13 Home and 14 Off.
 
 ## Measure before tuning
 
-The panel measures incoming controller packet spacing on the Pi. The dashboard battery indicator uses coarse ten-percent steps. For a separate sample of radio timing during play, run the following from the repository root.
+**Devices → Button queue** shows how long button changes waited on the Pi before a successful Bluetooth socket send. The bridge reports the count, mean, maximum and dropped changes every 30 seconds. The counter tracks changes in button state, including releases. The bridge retries pending changes when the radio frees capacity, with a timer as a fallback. The 4 ms setting controls minimum report spacing. End-to-end latency also depends on radio delivery, the console and the display.
+
+**Overview** measures incoming controller packet spacing on the Pi. The dashboard battery indicator uses coarse ten-percent steps. For a separate sample of radio timing during play, run the following from the repository root.
 
 ```sh
 sudo ./tools/measure.sh 30 0

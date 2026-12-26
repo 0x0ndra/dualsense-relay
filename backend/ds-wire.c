@@ -37,6 +37,17 @@ bool ds_decode(const uint8_t *p, size_t size, DsInput *input) {
     if (!extended) return true;
 
     input->mute = (d[9] & 4) != 0;
+    input->travel[0] = d[4];
+    input->travel[1] = d[5];
+    /* Two four-byte contact records in the common DualSense input report.
+     * Only a single valid finger can turn a physical click into a shortcut. */
+    const uint8_t *first = d + 32, *second = first + 4;
+    if ((first[0] ^ second[0]) & 0x80) {
+        const uint8_t *point = first[0] & 0x80 ? second : first;
+        unsigned x = point[1] | ((point[2] & 15u) << 8);
+        unsigned y = (point[2] >> 4) | (point[3] << 4);
+        if (x < 1920 && y < 1080) input->zone = x < 640 ? -1 : x < 1280 ? 0 : 1;
+    }
     unsigned level = d[52] & 15, status = d[52] >> 4;
     if (status == 2 || level > 10) level = 10;
     input->battery = (uint8_t)((level * 4 + 9) / 10 << 5);
@@ -51,6 +62,46 @@ bool ds_decode(const uint8_t *p, size_t size, DsInput *input) {
         input->motion[3+i] = sign * read16(d + 15 + 2 * axis[i]) * 13371 / (16 * 936);
     }
     return true;
+}
+
+void ds_controls(DsControls *ctl, DsInput *input) {
+    /* Masks are DualSense bits, before the usual Switch button translation. */
+    static const uint8_t masks[DS_SHORTCUTS][3] = {
+        [DS_CAPTURE]={0,0,2}, [DS_L3]={0,64,0}, [DS_R3]={0,128,0},
+        [DS_MINUS]={0,16,0}, [DS_PLUS]={0,32,0}, [DS_L]={0,1,0}, [DS_R]={0,2,0},
+        [DS_ZL]={0,4,0}, [DS_ZR]={0,8,0}, [DS_A]={64,0,0}, [DS_B]={32,0,0},
+        [DS_X]={128,0,0}, [DS_Y]={16,0,0}, [DS_HOME]={0,0,1}, [DS_DISABLED]={0}
+    };
+    if (!input->extended) {
+        ctl->clicked = false;
+        ctl->pressed = 0;
+        return;
+    }
+    if (ctl->threshold) {
+        /* Release a little below the activation point to avoid chatter.
+         * Keep at least one unit of release travel at low settings. */
+        unsigned on = (ctl->threshold * 255 + 99) / 100;
+        unsigned off = on > 10 ? on - 10 : (on + 1) / 2;
+        for (unsigned i = 0; i < 2; ++i) {
+            uint8_t bit = 4u << i;
+            unsigned limit = ctl->pressed & bit ? off : on;
+            if (input->travel[i] >= limit) ctl->pressed |= bit;
+            else ctl->pressed &= ~bit;
+        }
+        input->buttons[1] = (input->buttons[1] & ~12u) | ctl->pressed;
+    }
+    bool click = (input->buttons[2] & 2) != 0;
+    if (click) {
+        /* Latch on the down edge. Moving or lifting a finger while the pad
+         * is held must never change actions or generate a stray capture. */
+        if (!ctl->clicked)
+            ctl->held = input->zone < 0 ? ctl->left : input->zone > 0 ? ctl->right : DS_CAPTURE;
+        input->buttons[2] &= ~2u;
+        if ((unsigned)ctl->held < DS_SHORTCUTS) {
+            for (int i = 0; i < 3; ++i) input->buttons[i] |= masks[ctl->held][i];
+        }
+    }
+    ctl->clicked = click;
 }
 
 void ds_record(DsMotion *h, const DsInput *input, int64_t now) {
