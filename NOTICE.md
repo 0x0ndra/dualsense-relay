@@ -4,6 +4,12 @@ DualSense Relay is an independent integration of the Classic Pro controller back
 
 The patch in this project changes build definitions, Bluetooth connection handling, input scheduling, motion reports and diagnostics. Relay supplies the DualSense input and feedback implementation, the deployment units, the web dashboard and tests. The build downloads the upstream source at the revision recorded in [UPSTREAM_COMMIT](backend/UPSTREAM_COMMIT). No prebuilt upstream executable is included.
 
+## License history
+
+The parent revision [e79f95b](https://github.com/wozt/pcble2gamepad/blob/e79f95be6f2f59b9de0f96f6f3657a5daa0f03a0/LICENSE) carried the [MIT notice](LICENSES/pcble2gamepad-legacy-MIT.txt). Upstream [switched to GPLv3](https://github.com/wozt/pcble2gamepad/commit/80a078573c41b4dfa24c873141e3973b7bc272e6) on October 2, 2026. Relay's [pinned revision](https://github.com/wozt/pcble2gamepad/blob/adb16415a03e4ab9de60c8fb49382b1b059a706a/LICENSE) is a descendant of that change. Relay modifies the Classic backend in place and compiles it with the DualSense sources into one executable. The project is distributed under GPLv3.
+
+The [upstream protocol notes](https://github.com/wozt/pcble2gamepad/blob/adb16415a03e4ab9de60c8fb49382b1b059a706a/poc/README.md#scope-and-provenance) credit NUXBT for the SDP record and protocol and calibration constants. The [NUXBT](LICENSES/NUXBT-MIT.txt) and [NXBT](LICENSES/NXBT-MIT.txt) MIT notices are preserved here. These notices apply to their respective components. Relay uses the BlueZ backend. Its build does not use the separate BTstack experiment.
+
 ## Technical references
 
 - [Linux PlayStation HID driver](https://github.com/torvalds/linux/blob/master/drivers/hid/hid-playstation.c) for DualSense reports and compatible vibration.
@@ -14,6 +20,6 @@ The patch in this project changes build definitions, Bluetooth connection handli
 
 - [Manrope](https://github.com/sharanda/manrope) via Fontsource, [SIL Open Font License](panel/public/font-license.txt).
 - [Lucide](https://lucide.dev/) SVG icons, [ISC and MIT notices](panel/public/icons-license.txt).
-- The controller illustration and Relay mark are project SVG assets. The dashboard screenshot shows synthetic data.
+- The controller diagrams and Relay mark are project SVG assets. Screenshots use synthetic data.
 
 Product names and trademarks belong to their respective owners.
