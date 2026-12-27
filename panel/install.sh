@@ -15,7 +15,7 @@ PYTHON
 id -u switch-pad-web &>/dev/null || useradd --system --no-create-home --shell /usr/sbin/nologin switch-pad-web
 dir=/opt/switch-pad-panel
 install -d "$dir/public" /etc/systemd/system/switch-pad.service.d
-install -m 644 admin.py meter.py web.py pair_agent.py "$dir/"
+install -m 644 admin.py pairing.py meter.py padstream.py web.py pair_agent.py "$dir/"
 install -m 644 public/* "$dir/public/"
 install -d -m 700 /etc/switch-pad /var/lib/pcble2gamepad
 umask 077

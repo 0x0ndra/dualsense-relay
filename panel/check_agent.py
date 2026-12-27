@@ -41,6 +41,15 @@ class Device(dbus.service.Object):
             assert error.get_dbus_name() == "org.bluez.Error.Rejected"
         else:
             raise AssertionError("Unexpected device accepted")
+        agent.AuthorizeService(
+            dbus.ObjectPath(TARGET), "00001124-0000-1000-8000-00805f9b34fb"
+        )
+        try:
+            agent.AuthorizeService(dbus.ObjectPath(TARGET), "unrelated")
+        except dbus.DBusException as error:
+            assert error.get_dbus_name() == "org.bluez.Error.Rejected"
+        else:
+            raise AssertionError("Unexpected service accepted")
         agent.RequestAuthorization(dbus.ObjectPath(TARGET))
         agent.RequestConfirmation(dbus.ObjectPath(TARGET), dbus.UInt32(0))
 

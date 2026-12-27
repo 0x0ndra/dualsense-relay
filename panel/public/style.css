@@ -826,3 +826,47 @@ dialog::backdrop {
     font-size: 12px;
   }
 }
+
+/* Per-browser language selection. Keep the existing page and pairing session. */
+.languages {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  padding: 3px;
+  border-radius: 12px;
+  gap: 2px;
+  background: #17191c;
+}
+.languages button {
+  min-height: 30px;
+  min-width: 37px;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 800;
+  padding: 4px 7px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+}
+.languages button[aria-pressed="true"] {
+  background: var(--lime);
+  color: #141618;
+}
+.languages button:hover:not([aria-pressed="true"]) {
+  color: var(--fg);
+  background: #292c30;
+}
+.languages button:focus-visible {
+  outline: 2px solid var(--lime);
+  outline-offset: 2px;
+}
+@media (min-width: 821px) and (max-width: 1070px), (max-width: 425px) {
+  #host {
+    display: none;
+  }
+}
+@media (min-width: 821px) and (max-width: 940px), (max-width: 380px) {
+  nav a i {
+    display: none;
+  }
+}

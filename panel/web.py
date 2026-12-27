@@ -8,7 +8,10 @@ import os
 import socket
 import socketserver
 import time
+from contextlib import suppress
 from pathlib import Path
+
+from padstream import handoff, relay
 
 PUBLIC = Path(__file__).parent / "public"
 HOST = os.environ.get("PAD_HOST")
@@ -22,7 +25,7 @@ def clients():
 
 
 def access(req, peer):
-    if peer != ADMIN:
+    if peer != ADMIN or type(req.get("ip")) is not str:
         raise ValueError()
     address = str(ipaddress.IPv4Address(req.get("ip")))
     if (
@@ -78,9 +81,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         )
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        if self.command != "HEAD":
-            self.wfile.write(data)
+        with suppress(BrokenPipeError, ConnectionResetError):
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(data)
 
     def serve(self):
         h = self.headers
@@ -97,7 +101,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if peer != ADMIN and peer not in clients():
             return self.reply(
                 403,
-                "Allow this Tailscale IP in Settings on the admin device.".encode(),
+                b"Allow this Tailscale IP in Settings on the admin device.",
                 "text/plain; charset=utf-8",
             )
         try:
@@ -105,18 +109,34 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if (
                     self.path != "/api"
                     or h.get_all("Origin") != ["https://" + HOST]
-                    or h.get("X-Relay") != "1"
+                    or h.get_all("X-Relay") != ["1"]
+                    or len(h.get_all("Content-Type", [])) != 1
                     or h.get_content_type() != "application/json"
-                    or h.get("Transfer-Encoding")
+                    or "Transfer-Encoding" in h
                     or len(h.get_all("Content-Length", [])) != 1
                 ):
                     return self.reply(403, {})
-                n = int(h["Content-Length"])
+                length = h["Content-Length"]
+                if not length.isascii() or not length.isdecimal():
+                    raise ValueError()
+                n = int(length)
                 if not 0 < n <= 2048:
                     return self.reply(413, {})
-                req = json.loads(self.rfile.read(n))
+                body = self.rfile.read(n)
+                if len(body) != n:
+                    raise ValueError()
+                req = json.loads(body)
                 if not isinstance(req, dict) or type(req.get("action")) is not str:
                     raise ValueError()
+                if req == {"action": "inputs"}:
+                    if not handoff(
+                        self.request,
+                        relay,
+                        RPC,
+                        lambda: peer == ADMIN or peer in clients(),
+                    ):
+                        return self.reply(503, {})
+                    return
                 result = (
                     access(req, peer)
                     if req["action"] in ("allow", "deny")
@@ -125,7 +145,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if req["action"] == "status" and peer == ADMIN:
                     result["clients"] = sorted(clients())
                 return self.reply(400 if "error" in result else 200, result)
-            name = "index.html" if self.path == "/" else self.path[1:]
+            # A language link may include ?lang=cs or ?lang=en. API paths stay exact.
+            path = self.path.partition("?")[0]
+            name = "index.html" if path == "/" else path[1:]
             if not name or Path(name).name != name or not (PUBLIC / name).is_file():
                 return self.reply(404, {})
             return self.reply(

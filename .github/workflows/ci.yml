@@ -16,16 +16,36 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y build-essential meson ninja-build pkg-config libglib2.0-dev libbluetooth-dev libjson-glib-dev python3-dbus python3-gi dbus-daemon
-      - name: Check installer and dashboard
+          sudo apt-get install -y build-essential meson ninja-build pkg-config libglib2.0-dev libbluetooth-dev libjson-glib-dev python3-dbus python3-gi dbus-daemon python3-coverage python3-venv shellcheck
+      - name: Lint panel, tools and installers
         run: |
+          /usr/bin/python3 -m venv "$RUNNER_TEMP/lint"
+          "$RUNNER_TEMP/lint/bin/pip" install --only-binary=:all: ruff==0.17.8
+          "$RUNNER_TEMP/lint/bin/ruff" check panel tools
+          "$RUNNER_TEMP/lint/bin/ruff" format --check panel tools
           for f in deploy/*.sh panel/*.sh tools/*.sh; do bash -n "$f"; done
-          node --check panel/public/app.js
-          node --check panel/public/map.js
-          node --check panel/public/shortcuts.js
-          node --check panel/public/live.js
-          /usr/bin/python3 -B -m unittest discover -s panel -v
+          shellcheck deploy/*.sh panel/*.sh tools/*.sh
+          for f in panel/public/*.js; do node --check "$f"; done
+      - name: Test dashboard and isolated pairing agent
+        run: |
+          node --test panel/test_remap.cjs
           /usr/bin/python3 -B -m unittest discover -s tools -v
-          dbus-run-session -- /usr/bin/python3 -B panel/check_agent.py
+          /usr/bin/python3 -B -m coverage run --branch --source panel --omit='*/test_*,*/check_agent.py' -m unittest discover -s panel -v
+          dbus-run-session -- /usr/bin/python3 -B -m coverage run --append --branch --source panel --omit='*/test_*,*/check_agent.py' panel/check_agent.py
+          /usr/bin/python3 -m coverage report --show-missing --fail-under=85
+      - name: Test both dashboard languages and pairing dialogs in Chromium
+        run: |
+          npm install --prefix "$RUNNER_TEMP/ui" --no-audit --no-fund --ignore-scripts playwright-core@1.61.1
+          export NODE_PATH="$RUNNER_TEMP/ui/node_modules"
+          export CHROME_BIN="$(command -v google-chrome)"
+          node panel/test_ui.cjs
       - name: Build pinned backend and run C tests
         run: ./deploy/build.sh "$RUNNER_TEMP/relay-build"
+      - name: Run C tests with address and undefined behavior sanitizers
+        env:
+          UBSAN_OPTIONS: halt_on_error=1
+        run: |
+          cd "$RUNNER_TEMP/relay-build"
+          meson setup -Db_sanitize=address,undefined --buildtype=debug sanitize poc
+          meson compile -C sanitize
+          meson test -C sanitize --print-errorlogs

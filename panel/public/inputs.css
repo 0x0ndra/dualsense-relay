@@ -1,0 +1,159 @@
+.pad-overlay {
+  pointer-events: none;
+  color: #85dfff;
+  overflow: visible;
+}
+.pad-overlay.pad {
+  filter: none;
+}
+.pad-overlay.diagram {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 3;
+}
+.pro .pad-overlay {
+  color: var(--lime);
+}
+.pad-overlay text {
+  fill: #10191d;
+  stroke: none;
+  font-weight: 800;
+  text-anchor: middle;
+  font-family: Manrope, sans-serif;
+}
+.input-light {
+  opacity: 0;
+  fill: currentColor;
+  stroke: #112734;
+  stroke-width: 3;
+  transition: opacity 44ms ease-out;
+}
+.input-light.lit {
+  opacity: 1;
+  transition: none;
+  filter: drop-shadow(0 0 9px currentColor);
+}
+.input-stick {
+  opacity: 0;
+}
+.input-stick.moving {
+  opacity: 1;
+}
+.stick-cap {
+  filter: drop-shadow(0 3px 4px #0009);
+}
+.pressure {
+  position: absolute;
+  top: 76%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: none;
+  width: 38%;
+  max-width: 208px;
+  justify-content: space-between;
+  gap: 10%;
+  font-size: clamp(10px, 1vw, 13px);
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+}
+.hero:has(.receiving) .pressure {
+  display: flex;
+}
+.pressure div {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  flex: 1;
+  text-align: center;
+}
+.pressure b {
+  color: #b5bac2;
+  background: #15171dec;
+  border-radius: 5px;
+  padding: 1px;
+  border: 1px solid #ffffff21;
+}
+.pressure b.lit {
+  background: #85dfff;
+  color: #0f1a26;
+}
+.pressure i {
+  grid-column: span 2;
+  background: #ffffff25;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.pressure em {
+  height: 4px;
+  width: 100%;
+  background: #85dfff;
+  transform-origin: left;
+  transform: scaleX(0);
+}
+.map-stage.monitoring .map-hit.shoulder.input-down b {
+  background: var(--key);
+  color: #12161a;
+  box-shadow: 0 0 18px color-mix(in srgb, var(--key) 62%, transparent);
+}
+.map-stage.monitoring .map-hit[aria-pressed="true"]:not(:hover, :focus-visible, .input-down) b {
+  box-shadow: none;
+}
+.map-stage.monitoring:not(.alt) .map-hit[aria-pressed="true"]:not(.shoulder, :hover, :focus-visible) b {
+  background: transparent;
+}
+.map-stage.monitoring .map-hit.shoulder[aria-pressed="true"]:not(:hover, :focus-visible, .input-down) b {
+  background: linear-gradient(#42454a, #27292d);
+  color: #eee;
+}
+.map-stage.monitoring .pro {
+  opacity: 1;
+}
+.input-toggle {
+  border-radius: 20px;
+  padding: 5px 11px;
+  border: 1px solid #ffffff25;
+  background: #11131885;
+  color: #d6dae0;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0;
+  gap: 7px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.input-toggle::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  background: #868993;
+  border-radius: 50%;
+}
+.input-toggle.receiving::before {
+  background: #85dfff;
+  box-shadow: 0 0 9px #65c6ffad;
+}
+.input-toggle.receiving {
+  color: #9cdeff;
+}
+.map-head h1 {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+@media (max-width: 450px) {
+  .map-head h1 {
+    gap: 6px 10px;
+  }
+  .input-toggle {
+    font-size: 11px;
+    padding: 4px 8px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .input-light {
+    transition: none;
+  }
+}

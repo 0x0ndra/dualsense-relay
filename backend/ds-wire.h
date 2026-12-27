@@ -17,10 +17,17 @@ typedef struct {
 
 enum DsShortcut {
     DS_CAPTURE, DS_L3, DS_R3, DS_MINUS, DS_PLUS, DS_L, DS_R, DS_ZL, DS_ZR,
-    DS_A, DS_B, DS_X, DS_Y, DS_HOME, DS_DISABLED, DS_SHORTCUTS
+    DS_A, DS_B, DS_X, DS_Y, DS_HOME, DS_DISABLED,
+    DS_UP, DS_RIGHT, DS_DOWN, DS_LEFT, DS_RELAY, DS_ANALOG, DS_SHORTCUTS = DS_ANALOG + 8
 };
 
+enum { DS_INPUTS = 29 };
+typedef struct { uint8_t to[DS_INPUTS]; } DsMap;
+bool ds_map_parse(DsMap *map, const char *text);
+
 typedef struct {
+    DsMap map;
+    bool mapped;
     enum DsShortcut left, right, held;
     unsigned threshold;
     bool clicked;

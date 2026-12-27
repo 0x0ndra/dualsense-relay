@@ -64,20 +64,36 @@ bool ds_decode(const uint8_t *p, size_t size, DsInput *input) {
     return true;
 }
 
+/* One hop only. Sources 0..13 use their default destinations, 14 is
+ * microphone, 15..18 the hat, 19/20 outer clicks, 21..28 stick directions.
+ * Stick direction order is up, right, down, left on each stick. */
+bool ds_map_parse(DsMap *map, const char *text) {
+    if (!text) return false;
+    DsMap next;
+    for (unsigned i = 0; i < DS_INPUTS; ++i) {
+        if (*text < '0' || *text > '9') return false;
+        int n = *text++ - '0';
+        if (*text >= '0' && *text <= '9') n = n * 10 + (*text++ - '0');
+        if (n >= DS_SHORTCUTS || *text++ != (i == DS_INPUTS-1 ? 0 : ',')) return false;
+        next.to[i] = n;
+    }
+    *map = next;
+    return true;
+}
+
+static const uint8_t masks[14][3] = {
+    [DS_CAPTURE]={0,0,2}, [DS_L3]={0,64,0}, [DS_R3]={0,128,0},
+    [DS_MINUS]={0,16,0}, [DS_PLUS]={0,32,0}, [DS_L]={0,1,0}, [DS_R]={0,2,0},
+    [DS_ZL]={0,4,0}, [DS_ZR]={0,8,0}, [DS_A]={64,0,0}, [DS_B]={32,0,0},
+    [DS_X]={128,0,0}, [DS_Y]={16,0,0}, [DS_HOME]={0,0,1}
+};
+
 void ds_controls(DsControls *ctl, DsInput *input) {
-    /* Masks are DualSense bits, before the usual Switch button translation. */
-    static const uint8_t masks[DS_SHORTCUTS][3] = {
-        [DS_CAPTURE]={0,0,2}, [DS_L3]={0,64,0}, [DS_R3]={0,128,0},
-        [DS_MINUS]={0,16,0}, [DS_PLUS]={0,32,0}, [DS_L]={0,1,0}, [DS_R]={0,2,0},
-        [DS_ZL]={0,4,0}, [DS_ZR]={0,8,0}, [DS_A]={64,0,0}, [DS_B]={32,0,0},
-        [DS_X]={128,0,0}, [DS_Y]={16,0,0}, [DS_HOME]={0,0,1}, [DS_DISABLED]={0}
-    };
     if (!input->extended) {
         ctl->clicked = false;
         ctl->pressed = 0;
-        return;
     }
-    if (ctl->threshold) {
+    if (input->extended && ctl->threshold) {
         /* Release a little below the activation point to avoid chatter.
          * Keep at least one unit of release travel at low settings. */
         unsigned on = (ctl->threshold * 255 + 99) / 100;
@@ -90,18 +106,52 @@ void ds_controls(DsControls *ctl, DsInput *input) {
         }
         input->buttons[1] = (input->buttons[1] & ~12u) | ctl->pressed;
     }
-    bool click = (input->buttons[2] & 2) != 0;
-    if (click) {
-        /* Latch on the down edge. Moving or lifting a finger while the pad
-         * is held must never change actions or generate a stray capture. */
-        if (!ctl->clicked)
-            ctl->held = input->zone < 0 ? ctl->left : input->zone > 0 ? ctl->right : DS_CAPTURE;
-        input->buttons[2] &= ~2u;
-        if ((unsigned)ctl->held < DS_SHORTCUTS) {
-            for (int i = 0; i < 3; ++i) input->buttons[i] |= masks[ctl->held][i];
-        }
+    const DsMap defaults = {{0,1,2,3,4,5,6,7,8,9,10,11,12,13,DS_RELAY,
+        15,16,17,18,ctl->left,ctl->right,20,21,22,23,24,25,26,27}};
+    const uint8_t *to = ctl->mapped ? ctl->map.to : defaults.to;
+    const uint8_t *b = input->buttons;
+    unsigned level[DS_SHORTCUTS] = {0};
+    static const uint8_t directions[] = {1,3,2,6,4,12,8,9};
+    unsigned hat = b[0] & 15;
+    if (hat < 8) {
+        for (int i=0; i<4; i++)
+            if (directions[hat] & (1u << i)) level[to[15+i]] = 128;
     }
-    ctl->clicked = click;
+    if (b[2] & 2) {
+        if (!ctl->clicked)
+            ctl->held = to[input->zone < 0 ? 19 : input->zone > 0 ? 20 : 0];
+        level[ctl->held] = 128;
+    }
+    ctl->clicked = (b[2] & 2) != 0;
+    if (input->mute) level[to[14]] = 128;
+    for (int i=1; i<14; ++i) {
+        if ((b[0]&masks[i][0]) || (b[1]&masks[i][1]) || (b[2]&masks[i][2]))
+            level[to[i]] = 128;
+    }
+    for (int i=0; i<4; ++i) {
+        int delta = input->sticks[i] - 128;
+        unsigned distance = delta < 0 ? -delta : delta;
+        unsigned dir = (i&1) ? (delta < 0 ? 0 : 2) : (delta < 0 ? 3 : 1);
+        unsigned target = to[21 + 4*(i/2) + dir];
+        if (distance > level[target]) level[target] = distance;
+    }
+    /* A half-deflection actuates a digital target. Opposites cancel.
+     * Merge duplicate mappings before releasing any destination. */
+    memset(input->buttons, 0, sizeof(input->buttons));
+    for (int i=0; i<14; ++i)
+        if (level[i] >= 64)
+            for (int j=0; j<3; ++j) input->buttons[j] |= masks[i][j];
+    input->mute = level[DS_RELAY] >= 64;
+    int x = (level[DS_RIGHT]>=64) - (level[DS_LEFT]>=64);
+    int y = (level[DS_DOWN]>=64) - (level[DS_UP]>=64);
+    static const uint8_t hats[9] = {7,0,1,6,8,2,5,4,3};
+    input->buttons[0] |= hats[4 + y*3 + x];
+    for (int i=0; i<4; ++i) {
+        const unsigned *l = level + DS_ANALOG + 4*(i/2);
+        unsigned pos = (i&1) ? 2 : 1, neg = (i&1) ? 0 : 3;
+        int v = 128 + (int)l[pos] - (int)l[neg];
+        input->sticks[i] = v > 255 ? 255 : v;
+    }
 }
 
 void ds_record(DsMotion *h, const DsInput *input, int64_t now) {

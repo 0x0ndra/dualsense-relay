@@ -44,7 +44,7 @@ def main():
         while time.monotonic() < end:
             try:
                 packet, ancillary, _, _ = sock.recvmsg(260, 128)
-            except socket.timeout:
+            except TimeoutError:
                 continue
             stamp = time.time()
             direction = None

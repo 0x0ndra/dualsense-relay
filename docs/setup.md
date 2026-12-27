@@ -38,16 +38,20 @@ The installer preserves existing bridge settings. On a fresh installation both a
 
 ## 3. Pair in the dashboard
 
+The dashboard follows your browser language on the first visit. Use **CZ / EN** in the header to change language without changing settings for other users. Reloading the page does not start a scan or console pairing. The **Add** and **Pair** buttons open instructions first.
+
 Pair only in a trusted location. Confirming a pairing operation interrupts an existing session.
 
 1. Choose **Devices → Controllers → Add**. With the controller off, hold Create and PS until the light flashes rapidly. Start scanning and select your controller within 60 seconds.
-2. On the console open **Controllers → Change Grip/Order**. Choose **Devices → Console → Pair** in Relay. The Pi becomes discoverable for up to 90 seconds.
+2. On the console open **Controllers → Change Grip/Order**. Choose **Devices → Console → Pair** in Relay. Choose **Start pairing**. Relay waits for up to 90 seconds with the Pi discoverable.
 3. Confirm only if the expected controller appears on your console. Wait for the bridge to return to standby, then press PS on the DualSense.
 4. Verify the buttons, gyro and rumble in a compatible game. After a successful first connection, enable startup on boot.
 
 ```sh
 sudo systemctl enable switch-pad.service
 ```
+
+In Czech the same actions are **Zařízení → Ovladače → Přidat → Začít hledat** and **Zařízení → Konzole → Spárovat → Spustit párování**. To cancel either operation while waiting, use **Cancel pairing** or **Zrušit párování**. Closing the tab alone does not cancel the operation.
 
 You can now close the panel. **Pause** stops the game process and persists across reboots. The Bluetooth compatibility service stays active while paused. Use the recovery steps below to release the radio.
 

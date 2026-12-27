@@ -9,7 +9,14 @@ Relay is experimental software for a trusted home setup. Use the latest main bra
 - **Network access.** The dashboard relies on a root-owned Unix socket and Tailscale Serve supplying trusted forwarded headers. It checks the configured hostname and client IP. API calls require the expected Origin, JSON and a custom header. Do not use Funnel, a public proxy or an open TCP listener. Restrict access in your tailnet as well.
 - **Delegation.** Any user or process with access to an approved client could control the bridge. Only the original admin client can allow other devices. Remove stale addresses when a device changes owners or leaves the tailnet.
 - **Pairing.** Use a trusted physical environment. A nearby peer can attempt to pair while the console pairing window is open. Verify the console prompt. The underlying backend may write keys before confirmation. Cancelling cannot guarantee recovery of a replaced bond.
+- **Live preview.** Any authorized dashboard client can see current button presses, stick positions, trigger travel and the clicked touchpad zone. Pausing the preview affects only that tab. The panel discards the snapshot when the last viewer leaves. It keeps no input history and excludes finger coordinates and motion sensor data from the stream.
 - **Telemetry.** The timing sampler has raw Bluetooth access while collecting data. It reports interval summaries and battery state. The bridge keeps the last 64 button processing times in a private runtime directory under /run. The ring stores durations only and is removed when the service stops. The dashboard also displays device identifiers. Local journal entries and Bluetooth captures can contain sensitive data.
+
+## Bluetooth checks
+
+The gamepad input path requires a selected controller and a paired console. The service uses reconnect mode. It checks the source address and the negotiated Bluetooth security level on both HID channels. The panel and backend validate the Sony device identifiers and the format and type of the stored link key. Device names and vendor identifiers alone cannot prove identity. [BT_SECURITY_MEDIUM](https://manpages.debian.org/unstable/libbluetooth-dev/l2cap.7.en.html) permits unauthenticated pairing and does not guarantee protection against a nearby intermediary.
+
+Outside a pairing session, check that `bluetoothctl show` reports both `Pairable: no` and `Discoverable: no`. The radio remains connectable for reconnects. [BlueZ adapter settings](https://bluez.readthedocs.io/en/latest/adapter-api/) apply system-wide. When deliberately pairing, stay near the console and cancel any unexpected prompt. If pairing is interrupted, verify those settings again. Keep the kernel, firmware and BlueZ updated through the OS package manager.
 
 ## Reporting
 

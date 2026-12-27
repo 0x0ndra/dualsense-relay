@@ -1,0 +1,212 @@
+.layout-bar,
+.layout-source,
+.layout-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.layout-bar {
+  margin: 0 0 16px;
+}
+.layout-bar span {
+  font-weight: 750;
+  color: #e3e5e9;
+}
+.layout-bar span::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--lime);
+}
+.layout-bar small {
+  color: var(--muted);
+  font-size: 13px;
+}
+.layout-bar button,
+.layout-count,
+.layout-actions .cancel {
+  margin-left: auto;
+}
+.layout-editor {
+  border-radius: 20px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  padding: 22px 24px;
+  margin-top: 14px;
+}
+.layout-editor button {
+  justify-content: center;
+  min-height: 42px;
+}
+.layout-editor button:focus-visible {
+  outline-color: var(--ice);
+}
+.layout-source label {
+  gap: 16px;
+  font-weight: 800;
+  color: var(--ice);
+}
+.layout-source select {
+  min-width: 190px;
+  color: white;
+  font-size: 15px;
+}
+.layout-source .detect[aria-pressed="true"] {
+  border-color: var(--ice);
+  color: var(--ice);
+}
+.layout-count {
+  color: var(--muted);
+  font-size: 13px;
+}
+.layout-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 22px;
+  margin-top: 18px;
+}
+.layout-grid h3 {
+  margin: 0 0 9px;
+  font-size: 13px;
+  color: #b1b5c0;
+  font-weight: 650;
+}
+.layout-grid > div > div {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.layout-grid > div:nth-child(2) > div {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.layout-grid button {
+  padding: 5px 0;
+  font-size: 15px;
+  font-weight: 800;
+  background: #25262a;
+  border: 1px solid #393b42;
+}
+.layout-grid button:hover {
+  border-color: #96a1af;
+}
+.layout-grid button[aria-pressed="true"] {
+  background: var(--lime);
+  color: #171a14;
+  border-color: var(--lime);
+}
+.layout-grid > div:nth-child(3) button {
+  font-size: clamp(11px, 0.94vw, 13px);
+}
+.layout-editor p {
+  margin: 16px 0 18px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.layout-actions {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+  gap: 8px;
+}
+.layout-actions button,
+.layout-source button {
+  font-size: 13px;
+  padding: 8px 13px;
+}
+.layout-actions .reset,
+.layout-source .undo {
+  color: #bfc3cc;
+  background: none;
+  border-color: transparent;
+}
+.editing .map-groups,
+.editing .map-zones {
+  display: none;
+}
+.editing .map-stage {
+  border-color: #52616b;
+}
+.map-hit.direction {
+  width: 5.7cqw;
+  height: 5.7cqw;
+  border-radius: 35%;
+}
+#map.alt .direction b::after,
+#map .alt .direction b::after,
+#map .alt .map-hit b.compact::after {
+  font-size: 2cqw;
+}
+.map-row.custom strong,
+.map-zones .custom strong {
+  color: var(--lime);
+}
+.layout-editor .apply,
+.layout-bar .primary {
+  font-weight: 800;
+}
+.pad-options [data-edit-map] {
+  margin-top: 14px;
+}
+#map.editing .map-stage.monitoring .map-hit[aria-pressed="true"] b {
+  box-shadow:
+    0 0 0 2px #122330,
+    0 0 0 4px var(--key),
+    0 0 17px 3px var(--key);
+}
+@media (max-width: 1120px) {
+  .layout-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 15px;
+  }
+  .layout-grid > div:nth-child(3) button {
+    font-size: 13px;
+  }
+}
+@media (max-width: 760px) {
+  .layout-editor {
+    padding: 16px;
+  }
+  .layout-source,
+  .layout-bar {
+    gap: 8px;
+  }
+  .layout-source label {
+    width: 100%;
+    font-size: 14px;
+  }
+  .layout-actions button,
+  .layout-source button {
+    padding: 7px 10px;
+    font-size: 12px;
+  }
+  .layout-count {
+    font-size: 12px;
+  }
+  .layout-grid {
+    grid-template-columns: 1fr;
+  }
+  .layout-grid > div:nth-child(2) > div {
+    grid-template-columns: repeat(4, 1fr);
+  }
+  .layout-bar small {
+    display: none;
+  }
+  .layout-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .layout-actions .reset {
+    grid-column: span 2;
+  }
+  .layout-actions .cancel {
+    margin: 0;
+  }
+  .layout-bar button {
+    font-size: 13px;
+    padding: 10px 12px;
+  }
+  .layout-bar span {
+    font-size: 12px;
+  }
+}

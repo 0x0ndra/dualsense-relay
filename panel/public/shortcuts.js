@@ -2,40 +2,22 @@
 const relayControls = (() => {
   const cs = document.documentElement.lang === "cs";
   const t = (en, cz) => (cs ? cz : en);
-  const actions = [
-    ["Capture", "touch"],
-    ["L3", "ls"],
-    ["R3", "rs"],
-    ["−", "create"],
-    ["+", "options"],
-    ["L", "l1"],
-    ["R", "r1"],
-    ["ZL", "l2"],
-    ["ZR", "r2"],
-    ["A", "circle"],
-    ["B", "cross"],
-    ["X", "triangle"],
-    ["Y", "square"],
-    ["HOME", "ps"],
-    [t("Off", "Vypnuto"), null],
-  ];
   const initial = { DS_PAD_LEFT: 1, DS_PAD_RIGHT: 2, DS_TRIGGER_POINT: 0, DS_FAST_BUTTONS: 1 };
   const form = document.querySelector(".save").closest("form");
   const block = document.createElement("article");
   block.className = "box pad-options";
-  const options = actions
-    .map(([name], index) => '<option value="' + index + '">' + name + "</option>")
-    .join("");
   block.innerHTML = `
     <div class="shortcut-edit">
       <div>
         <h2><i data-i="scan-line"></i>Touchpad</h2>
-        <p>${t("Click the left or right third for a shortcut. A center click takes a screenshot. Sliding a finger never changes a held button.", "Stiskni levou nebo pravou třetinu pro zkratku. Střed pořídí snímek. Posunutí prstu během stisku akci nezmění.")}</p>
+        <p>${t("Click a third of the touchpad. The chosen action stays active until release.", "Stiskni jednu ze tří částí plochy. Akce zůstane stejná až do uvolnění.")}</p>
+        <button type="button" data-edit-map="19">${t("Edit layout", "Přemapovat tlačítka")}</button>
+        <input type="hidden" name="DS_PAD_LEFT"><input type="hidden" name="DS_PAD_RIGHT">
       </div>
       <div class="pad-surface">
-        <label>${t("Left", "Vlevo")}<select name="DS_PAD_LEFT">${options}</select></label>
-        <div>${t("Center", "Střed")}<strong>Capture</strong></div>
-        <label>${t("Right", "Vpravo")}<select name="DS_PAD_RIGHT">${options}</select></label>
+        <div>${t("Left", "Vlevo")}<strong></strong></div>
+        <div>${t("Center", "Střed")}<strong></strong></div>
+        <div>${t("Right", "Vpravo")}<strong></strong></div>
       </div>
     </div>
     <div class="shortcut-tuning">
@@ -62,20 +44,9 @@ const relayControls = (() => {
     <p>${t("Time from a button change reaching the bridge to the Pi handing it to Bluetooth. Updated every 30 s. Radio delivery, game and display time are excluded.", "Čas od zpracování změny tlačítka po předání zprávy Bluetooth na Pi. Obnovuje se po 30 s. Nezahrnuje přenos ke konzoli, hru ani obrazovku.")}</p>
     <dl>${[t("Changes", "Změny"), t("Average", "Průměr"), t("Maximum", "Maximum"), t("Discarded", "Zahozeno")].map((s) => "<div><dt>" + s + "</dt><dd>–</dd></div>").join("")}</dl>
     <small></small>`;
-  document.getElementById(cs ? "zarizeni" : "devices").append(perf);
+  document.getElementById("devices").append(perf);
   const cells = perf.querySelectorAll("dd");
-  let previous = "";
   function render(s) {
-    const settings = { ...initial, ...s.settings };
-    const sideKeys = [settings.DS_PAD_LEFT, settings.DS_PAD_RIGHT];
-    if (previous !== sideKeys.join()) {
-      previous = sideKeys.join();
-      document.dispatchEvent(
-        new CustomEvent("relay-shortcuts", {
-          detail: sideKeys.map((id) => actions[id] || actions[0]),
-        }),
-      );
-    }
     const stats = s.active && s.consoleUp && s.padUp ? s.buttonWait : null;
     const fmt = (n) =>
       (n / 1000).toLocaleString(cs ? "cs-CZ" : "en-US", {
@@ -95,10 +66,7 @@ const relayControls = (() => {
         : t("No button changes in this interval.", "V tomto intervalu se žádné tlačítko nezměnilo.")
       : s.active && s.consoleUp && s.padUp
         ? t("Waiting for the first sample…", "Čekám na první měření…")
-        : t(
-            "Connect the controller and console to measure.",
-            "Pro měření připoj ovladač i konzoli.",
-          );
+        : t("Connect the controller and console to measure.", "Pro měření připoj ovladač i konzoli.");
   }
   return { initial, refresh, render };
 })();

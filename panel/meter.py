@@ -7,6 +7,8 @@ import time
 import zlib
 from collections import deque
 
+from padstream import Inputs
+
 
 def battery(packet, handle):
     if (
@@ -28,10 +30,12 @@ class Meter:
         self.thread = None
         self.power = None
         self.latest = 0
+        self.inputs = Inputs()
 
     def snapshot(self, handle):
         now = time.monotonic()
         if handle != self.target or now - self.latest > 4:
+            self.inputs.reset()
             self.samples.clear()
             self.power = None
         self.target = handle
@@ -65,7 +69,7 @@ class Meter:
             ):
                 try:
                     packet, anc, *_ = sock.recvmsg(96, 128)
-                except socket.timeout:
+                except TimeoutError:
                     continue
                 meta = {
                     kind: data for level, kind, data in anc if level == socket.SOL_HCI
@@ -75,6 +79,7 @@ class Meter:
                 power = battery(packet, target)
                 if power is None or self.target != target:
                     continue
+                self.inputs.publish(packet)
                 self.power = (time.monotonic(), *power)
                 sec, us = struct.unpack("@ll", meta[2])
                 stamp = sec * 1000000 + us

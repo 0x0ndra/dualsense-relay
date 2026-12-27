@@ -1,4 +1,4 @@
-// Static reference for apply() in backend/ds-source.c. No controller events leave the Pi.
+// Reference for apply() in backend/ds-source.c. inputs.js adds a read-only overlay.
 (() => {
   const view = document.getElementById("map");
   const cs = document.documentElement.lang === "cs";
@@ -13,10 +13,7 @@
     "The Switch reads this trigger as a digital button.",
     "Switch rozlišuje jen stisk a uvolnění spouště.",
   );
-  const stick = t(
-    "Move to steer. Press down to click the stick.",
-    "Pohyb i stisk páčky se přenášejí.",
-  );
+  const stick = t("Move to steer. Press down to click the stick.", "Pohyb i stisk páčky se přenášejí.");
   // Positions use the same 620 × 460 coordinate system for both drawings.
   const entries = [
     [
@@ -125,16 +122,6 @@
       ),
     ],
     [
-      "dpad",
-      "D-pad",
-      "D-pad",
-      t("D-pad", "Šipky"),
-      "D-pad",
-      [125, 204],
-      [211, 275],
-      t("All eight directions, including diagonals.", "Všech osm směrů včetně úhlopříček."),
-    ],
-    [
       "ls",
       "L3",
       "L",
@@ -176,9 +163,42 @@
     ds,
     pro,
     tip,
-    group: Math.floor(i / 4),
+    group: i >= 11 ? 3 : Math.floor(i / 4),
   }));
 
+  groups.push("D-pad", t("Stick directions", "Směry páček"));
+  for (const [i, [dx, dy]] of [
+    [0, -1],
+    [1, 0],
+    [0, 1],
+    [-1, 0],
+  ].entries()) {
+    const id = layout.keys[15 + i],
+      name = layout.names[15 + i];
+    entries.push({
+      id,
+      source: name,
+      target: name,
+      from: "D-pad " + name,
+      to: name,
+      group: 4,
+      ds: [125 + 31 * dx, 204 + 31 * dy],
+      pro: [211 + 34 * dx, 275 + 34 * dy],
+      tip: "D-pad " + name,
+    });
+  }
+  for (let i = 21; i < 29; i++) {
+    const id = layout.keys[i];
+    entries.push({
+      id,
+      source: id,
+      target: id,
+      from: layout.src[i],
+      to: id,
+      group: 5,
+      tip: layout.src[i],
+    });
+  }
   const arrow =
     '<svg class="map-arrow" viewBox="0 0 24 24" aria-hidden="true"><use href="/icons.svg#arrow-right"/></svg>';
   const labels = ["DualSense", "Switch Pro"];
@@ -210,7 +230,7 @@
       <div class="map-pair" role="status" aria-atomic="true"></div>
       ${diagram("pro")}
     </article>
-    <div class="map-zones"><b>Touchpad</b><a href="${cs ? "#nastaveni" : "#settings"}" data-focus="DS_PAD_LEFT">${t("Edit shortcuts", "Upravit zkratky")}</a></div>
+    <div class="map-zones"><b>Touchpad</b><a href="#map" data-edit-map="19">${t("Edit shortcuts", "Upravit zkratky")}</a></div>
     <div class="map-groups"></div>`;
 
   const stage = view.querySelector(".map-stage");
@@ -233,14 +253,30 @@
   let chosen = entries[0];
   let shown;
   function bind(node, entry) {
+    const output = !!node.closest(".pro") || node.dataset.side === "pro";
+    function resolve() {
+      if (!output) return entry;
+      return [chosen, ...entries, ...zones].find((e) => e.proKey === entry.id);
+    }
     node.dataset.key = entry.id;
     const keyName =
       entry.id === "ls" || entry.id === "rs" ? entry.source + " · " + entry.from : entry.from;
     node.setAttribute("aria-label", keyName + " → " + entry.to);
     node.addEventListener("click", () => {
-      chosen = entry;
-      if (!entry.pro) selectSide("ds");
-      show(entry);
+      if (layout.editing) {
+        if (output) layout.bind(layout.keys.indexOf(entry.id));
+        else layout.select(layout.keys.indexOf(entry.id));
+        return;
+      }
+      const mapped = resolve();
+      if (!mapped) {
+        readout.textContent = t("Unassigned", "Nepřiřazeno");
+        shown = null;
+        return;
+      }
+      chosen = mapped;
+      if (!mapped.proKey) selectSide("ds");
+      show(mapped);
       if (node.classList.contains("map-row") && stage.getBoundingClientRect().top < 0) {
         stage.scrollIntoView({
           block: "start",
@@ -249,13 +285,13 @@
       }
     });
     node.addEventListener("pointerenter", (e) => {
-      if (e.pointerType === "mouse") show(entry);
+      if (!layout.editing && e.pointerType === "mouse" && resolve()) show(resolve());
     });
     node.addEventListener("pointerleave", (e) => {
       if (e.pointerType === "mouse") show(chosen);
     });
     node.addEventListener("focus", () => {
-      if (node.matches(":focus-visible")) show(entry);
+      if (!layout.editing && node.matches(":focus-visible") && resolve()) show(resolve());
     });
     node.addEventListener("blur", () => show(chosen));
     controls.push([node, entry]);
@@ -267,6 +303,8 @@
       const [x, y] = entry[side];
       const hit = document.createElement("button");
       hit.className = "map-hit";
+      hit.dataset.side = side;
+      if (entry.group === 4) hit.classList.add("direction");
       hit.style.left = (x / 620) * 100 + "%";
       hit.style.top = (y / 460) * 100 + "%";
       const cap = document.createElement("b");
@@ -300,23 +338,40 @@
     zoneList.insertBefore(button, zoneList.querySelector("a"));
     bind(button, item);
   }
-  document.addEventListener("relay-shortcuts", ({ detail }) => {
-    for (const [i, entry] of zones.entries()) {
-      const [name, key] = detail[i];
-      entry.target = entry.to = name;
-      entry.proKey = key;
-      entry.pro = Boolean(key);
-      for (const [node, item] of controls) {
-        if (item !== entry) continue;
-        node.setAttribute("aria-label", entry.from + " → " + name);
+  const all = [...entries, ...zones];
+  const initialTips = new Map(all.map((e) => [e.id, e.tip]));
+  document.addEventListener("layout-change", ({ detail: { values, selected } }) => {
+    for (const entry of all) {
+      const index = layout.keys.indexOf(entry.id),
+        n = values[index];
+      entry.target = entry.to = layout.names[n];
+      entry.proKey = layout.destination(n);
+      entry.tip = initialTips.get(layout.keys[n]) || layout.names[n];
+      if (n === 0) entry.tip = t("Take a screenshot.", "Pořídí snímek obrazovky.");
+      if (n === 14) entry.tip = t("This control is disabled.", "Tento vstup je vypnutý.");
+      if (n === 19) entry.tip = initialTips.get("mute");
+      if (n >= 20) entry.tip = layout.src[n + 1];
+      if (entry.group === 5) entry.tip = entry.from;
+      for (const [node, key] of controls) {
+        if (key !== entry) continue;
+        if (node.dataset.side === "pro") {
+          node.setAttribute("aria-label", layout.names[index]);
+          continue;
+        }
+        node.setAttribute("aria-label", entry.from + " → " + entry.to);
         const title = node.querySelector("strong");
-        if (title) title.textContent = name;
-        else node.querySelector("b").dataset.alt = key === "touch" ? "◉" : name;
+        if (title) title.textContent = entry.target;
+        const cap = node.querySelector("b");
+        if (cap && node.classList.contains("map-hit")) {
+          cap.dataset.alt = n === 0 ? "◉" : n === 14 ? "–" : entry.target;
+          cap.classList.toggle("compact", cap.dataset.alt.length > 2);
+        }
+        node.classList.toggle("custom", n !== layout.defaults[index]);
       }
     }
-    const current = shown || chosen;
+    if (selected) chosen = all.find((e) => e.id === selected) || chosen;
     shown = null;
-    show(current);
+    show(chosen);
   });
   groups.forEach((name, group) => {
     const card = document.createElement("article");
@@ -343,7 +398,14 @@
     for (const [button, key] of controls)
       button.setAttribute(
         "aria-pressed",
-        String(key === entry || (key.id === entry.proKey && !!button.closest(".pro"))),
+        String(
+          button.dataset.side === "pro"
+            ? key.id === entry.proKey
+            : key === entry ||
+                (entry.group === 5 &&
+                  key.id === (entry.id.startsWith("L") ? "ls" : "rs") &&
+                  button.classList.contains("map-hit")),
+        ),
       );
     const keycap = (value, side) =>
       '<b class="map-key ' + side + (value.length > 2 ? " word" : "") + '">' + value + "</b>";
@@ -356,8 +418,13 @@
       "</div><p>" +
       entry.tip +
       "</p>";
-    stage.classList.toggle("local-key", !entry.pro);
+    stage.classList.toggle("local-key", !entry.proKey);
   }
+  stage.addEventListener("relay-press", ({ detail }) => {
+    if (layout.editing) return;
+    const entry = entries.find((e) => e.id === detail) || zones.find((e) => e.id === detail);
+    show(entry || chosen);
+  });
   toggle.addEventListener("click", () => {
     const active = stage.classList.toggle("alt");
     toggle.setAttribute("aria-pressed", String(active));
@@ -372,5 +439,6 @@
   for (const button of stage.querySelectorAll(".map-switch button")) {
     button.addEventListener("click", () => selectSide(button.dataset.side));
   }
+  layout.mount();
   show(chosen);
 })();

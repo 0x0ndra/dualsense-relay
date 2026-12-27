@@ -12,10 +12,10 @@ index 047b19f..ceb3c80 100644
  executable('pcble2gamepad-joycon2-backend',
    ['src/jc2-backend.c', 'poc/control.c', 'src/ipc.c'],
 diff --git a/poc/meson.build b/poc/meson.build
-index 78b84eb..4523285 100644
+index 78b84eb..d6089b9 100644
 --- a/poc/meson.build
 +++ b/poc/meson.build
-@@ -2,5 +2,9 @@ project('pcble2gamepad-pro-poc', 'c', default_options: ['c_std=c11', 'warning_le
+@@ -2,5 +2,14 @@ project('pcble2gamepad-pro-poc', 'c', default_options: ['c_std=c11', 'warning_le
  gio = dependency('gio-unix-2.0')
  bt = dependency('bluez')
  json = dependency('json-glib-1.0')
@@ -26,8 +26,13 @@ index 78b84eb..4523285 100644
 +test('dualsense', executable('test-dualsense',
 +  ['test-dualsense.c', 'ds-wire.c', 'ds-pacer.c', 'ds-source.c', 'link-tune.c', 'protocol.c'],
 +  dependencies: [gio, bt]))
++
++test('radio', executable('test-radio', ['test-radio.c', 'link-tune.c'],
++  link_args: ['-Wl,--wrap=hci_open_dev,--wrap=hci_close_dev,--wrap=hci_send_cmd',
++              '-Wl,--wrap=getsockopt,--wrap=setsockopt'],
++  dependencies: [gio, bt]))
 diff --git a/poc/pro-controller.c b/poc/pro-controller.c
-index c2da0d1..3b4069a 100644
+index c2da0d1..0aa5021 100644
 --- a/poc/pro-controller.c
 +++ b/poc/pro-controller.c
 @@ -1,6 +1,10 @@
@@ -209,15 +214,7 @@ index c2da0d1..3b4069a 100644
      return G_SOURCE_CONTINUE;
  }
  /*
-@@ -2018,6 +2100,7 @@ static gboolean accept_peer(gint fd,GIOCondition cond,gpointer user) {
-     int client=accept4(fd,(struct sockaddr *)&addr,&size,SOCK_NONBLOCK|SOCK_CLOEXEC);
-     if(client<0) return G_SOURCE_CONTINUE;
-     char address[18];ba2str(&addr.l2_bdaddr,address);
-+    if(ds_source_take(index,client,address)) return G_SOURCE_CONTINUE;
-     if(channels[index]>=0 || (peer[0] && strcmp(peer,address))) {
-         log_event("peer_rejected",address);close(client);return G_SOURCE_CONTINUE;
-     }
-@@ -2044,6 +2127,46 @@ static gboolean accept_peer(gint fd,GIOCondition cond,gpointer user) {
+@@ -2044,6 +2126,46 @@ static gboolean accept_peer(gint fd,GIOCondition cond,gpointer user) {
      }
      return G_SOURCE_CONTINUE;
  }
@@ -264,7 +261,7 @@ index c2da0d1..3b4069a 100644
  static gboolean tick(gpointer unused) {
      (void)unused;
      if(pro_control_expired(desktop)) {
-@@ -2090,13 +2213,33 @@ static gboolean tick(gpointer unused) {
+@@ -2090,13 +2212,33 @@ static gboolean tick(gpointer unused) {
                  "Change Grip/Order transition complete; switching to normal report cadence");
          }
  
@@ -301,7 +298,7 @@ index c2da0d1..3b4069a 100644
                  gint64 interval;
  
                  if(slow_input_frequency) {
-@@ -2109,13 +2252,17 @@ static gboolean tick(gpointer unused) {
+@@ -2109,13 +2251,17 @@ static gboolean tick(gpointer unused) {
                          interval=saw_interrupt_output ? 66667 :
                              controller_type==CONTROLLER_PRO ? 100000 : 1000000;
                  } else
@@ -321,7 +318,7 @@ index c2da0d1..3b4069a 100644
      pro_control_update(desktop,mock_mode?"Simulation":peer,
                         mock_mode || initialized,sent,received);
      return G_SOURCE_CONTINUE;
-@@ -2124,16 +2271,34 @@ static void status_event(void) {
+@@ -2124,16 +2270,34 @@ static void status_event(void) {
      const char *phase=!peer[0]?(reconnect_mode?"reconnect":"waiting"):
          !saw_interrupt_output?(reconnect_mode?"reconnect-handshake":"pairing-10hz"):
          slow_input_frequency?(reconnect_mode?"reconnect-15hz":"grip-order-15hz"):"normal";
@@ -360,7 +357,7 @@ index c2da0d1..3b4069a 100644
       * detailed packet tracing. A disconnected Joy-Con stays quiet. */
      if(verbose_traffic || peer[0])status_event();
      return G_SOURCE_CONTINUE;
-@@ -3445,11 +3610,23 @@ int main(int argc,char **argv) {
+@@ -3445,11 +3609,27 @@ int main(int argc,char **argv) {
              g_strlcpy(reconnect_peer,argv[++i],sizeof(reconnect_peer));
              reconnect_mode=TRUE;
          }
@@ -372,6 +369,10 @@ index c2da0d1..3b4069a 100644
          else {fprintf(stderr,"Unknown or incomplete option: %s\n",argv[i]);return 2;}
      }
 +    if(ds_source_enabled()) {
++        if(!reconnect_mode) {
++            fprintf(stderr,"--source-gamepad requires a paired --reconnect target\n");
++            return 2;
++        }
 +        min_interval_us=link_tune_setting("CHANGE_INTERVAL_US",6000);
 +        if(min_interval_us!=0 && (min_interval_us<4000 || min_interval_us>20000)) {
 +            fprintf(stderr,"CHANGE_INTERVAL_US must be 0 or 4000..20000\n");
@@ -385,7 +386,7 @@ index c2da0d1..3b4069a 100644
      }
      int result=1,dd=-1;uint8_t old_class[3]={0};gboolean have_class=FALSE;
      GVariant *saved[6]={0};const char *keys[]={"Powered","Alias","Pairable","Discoverable","PairableTimeout","DiscoverableTimeout"};
-@@ -3494,6 +3671,7 @@ int main(int argc,char **argv) {
+@@ -3494,6 +3674,7 @@ int main(int argc,char **argv) {
  
      uint8_t mac[6];for(int i=0;i<6;i++) mac[i]=local.b[5-i];
      controller_init(&state,controller_type,mac);
@@ -393,7 +394,7 @@ index c2da0d1..3b4069a 100644
      apply_controller_colors();
  
      if(controller_type==CONTROLLER_PRO) {
-@@ -3628,7 +3806,14 @@ int main(int argc,char **argv) {
+@@ -3628,7 +3809,14 @@ int main(int argc,char **argv) {
              reconnect_peer);
          log_event("ready",ready);
  
@@ -409,7 +410,7 @@ index c2da0d1..3b4069a 100644
              goto cleanup;
      } else {
          /*
-@@ -3736,7 +3921,11 @@ int main(int argc,char **argv) {
+@@ -3736,7 +3924,11 @@ int main(int argc,char **argv) {
              pro_control_log(desktop,item->event,item->detail);pending_log_free(item);
          }
      }
@@ -422,7 +423,7 @@ index c2da0d1..3b4069a 100644
      if(dual_classic_joycon_pair() && !reconnect_mode) {
          /* The two independent backends can start in either order. Observe
           * any post-SDP BlueZ device-class reconfiguration on each adapter. */
-@@ -3745,10 +3934,11 @@ int main(int argc,char **argv) {
+@@ -3745,10 +3937,11 @@ int main(int argc,char **argv) {
          pair_cod_guard(NULL);
          pair_cod_guard_source=g_timeout_add(400,pair_cod_guard,NULL);
      }
@@ -436,7 +437,7 @@ index c2da0d1..3b4069a 100644
      g_main_loop_run(loop);g_io_channel_unref(io);g_main_loop_unref(loop);result=0;
  cleanup:
      shutting_down=TRUE;
-@@ -3765,6 +3955,7 @@ cleanup:
+@@ -3765,6 +3958,7 @@ cleanup:
  
      pro_control_free(desktop);desktop=NULL;
      if(err) {log_event("error",err->message);g_error_free(err);}

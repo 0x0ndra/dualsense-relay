@@ -1,4 +1,4 @@
-"""Check the tracked tree for accidental deployment data before publishing."""
+"""Check tracked and non-ignored untracked files for accidental deployment data before publishing."""
 
 import re
 import subprocess
@@ -33,9 +33,17 @@ TESTS = {
 
 def main():
     errors = 0
-    tracked = subprocess.check_output(["git", "ls-files", "-z"]).decode().split("\0")
+    tracked = (
+        subprocess.check_output(
+            ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"]
+        )
+        .decode()
+        .split("\0")
+    )
     for name in filter(None, tracked):
         path = Path(name)
+        if not path.exists() and not path.is_symlink():
+            continue  # locally deleted
         if path.is_symlink() or path.suffix in {
             ".env",
             ".ini",

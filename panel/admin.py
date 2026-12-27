@@ -10,9 +10,12 @@ import sys
 import tempfile
 import threading
 import time
+from contextlib import suppress
 from pathlib import Path
 
 from meter import Meter, button_delays
+from padstream import handoff
+from pairing import MAC, ConsoleSession, candidates, close_window, valid_bond
 from web import run
 
 ETC = Path("/etc/switch-pad")
@@ -20,7 +23,6 @@ ENV = ETC / "bridge.env"
 PAUSE = ETC / "paused"
 INSTALL = "/opt/switch-pad/"
 UNIT = "switch-pad.service"
-MAC = r"(?:[0-9A-F]{2}:){5}[0-9A-F]{2}"
 LOCAL = os.environ.get("PAD_RADIO", "")
 BLUEZ = Path("/var/lib/bluetooth") / LOCAL
 KEYS = Path("/var/lib/pcble2gamepad/pairings/0")
@@ -77,6 +79,33 @@ def update(values):
     os.replace(tmp.name, ENV)
 
 
+# ds-wire.c uses a fixed numeric vocabulary. Never accept names, paths,
+# shell syntax or partial edits from a client.
+DEFAULT_MAP = [*range(14), 19, 15, 16, 17, 18, 1, 2, *range(20, 28)]
+
+
+def checked_map(value):
+    if (
+        type(value) is not list
+        or len(value) != len(DEFAULT_MAP)
+        or any(type(n) is not int or not 0 <= n < 28 for n in value)
+    ):
+        raise ValueError()
+    return value
+
+
+def mapping(cfg):
+    raw = cfg.get("DS_MAP", "")
+    if re.fullmatch(r"[0-9]{1,2}(?:,[0-9]{1,2}){28}", raw):
+        parsed = [int(n) for n in raw.split(",")]
+        if max(parsed) < 28:
+            return parsed
+    result = DEFAULT_MAP.copy()
+    result[19] = int(cfg.get("DS_PAD_LEFT", 1))
+    result[20] = int(cfg.get("DS_PAD_RIGHT", 2))
+    return result
+
+
 def checked_settings(values):
     if not isinstance(values, dict) or values.keys() != LIMITS.keys():
         raise ValueError()
@@ -87,17 +116,7 @@ def checked_settings(values):
 
 
 def pad(mac):
-    if not re.fullmatch(MAC, mac):
-        return False
-    try:
-        sections = (BLUEZ / mac / "info").read_text().splitlines()
-    except FileNotFoundError:
-        return False
-    return (
-        "[LinkKey]" in sections
-        and "Vendor=1356" in sections
-        and ("Product=3302" in sections or "Product=3570" in sections)
-    )
+    return bool(re.fullmatch(MAC, mac)) and valid_bond(BLUEZ / mac / "info")
 
 
 def console_key(mac):
@@ -174,9 +193,13 @@ def parse_stats(logs):
                 line,
             )
             if match:
-                wait = dict(
-                    zip(("edges", "avg", "max", "discarded"), map(int, match.groups()))
-                )
+                edges, avg, maximum, discarded = map(int, match.groups())
+                wait = {
+                    "edges": edges,
+                    "avg": avg,
+                    "max": maximum,
+                    "discarded": discarded,
+                }
         if profile is None:
             if " source_trigger " in line and line.split()[-1] in PROFILES:
                 profile = PROFILES.index(line.split()[-1])
@@ -250,7 +273,7 @@ class Jobs:
             try:
                 if stopped and ready(config()):
                     command("systemctl", "start", UNIT, timeout=20)
-            except Exception:
+            except (OSError, ValueError, KeyError, sp.SubprocessError):
                 message = "The bridge failed to start. Try enabling it again."
             self.info = dict(action=action, step="done", error=message)
 
@@ -276,13 +299,21 @@ class Jobs:
         import dbus
 
         bus = dbus.SystemBus(private=True)
-        adapter = dbus.Interface(
-            bus.get_object("org.bluez", "/org/bluez/hci0"), "org.bluez.Adapter1"
-        )
-        objects = dbus.Interface(
-            bus.get_object("org.bluez", "/"), "org.freedesktop.DBus.ObjectManager"
-        )
+        restore_off = False
         try:
+            radio = bus.get_object("org.bluez", "/org/bluez/hci0")
+            adapter = dbus.Interface(radio, "org.bluez.Adapter1")
+            props_api = dbus.Interface(radio, "org.freedesktop.DBus.Properties")
+            objects = dbus.Interface(
+                bus.get_object("org.bluez", "/"), "org.freedesktop.DBus.ObjectManager"
+            )
+            # Stopping the bridge can restore a powered-off radio. Even
+            # SetDiscoveryFilter requires power on BlueZ 5.66.
+            if not props_api.Get("org.bluez.Adapter1", "Powered"):
+                props_api.Set(
+                    "org.bluez.Adapter1", "Powered", dbus.Boolean(True), timeout=8
+                )
+                restore_off = True
             adapter.SetDiscoveryFilter(
                 dbus.Dictionary({"Transport": "bredr"}, signature="sv")
             )
@@ -292,23 +323,7 @@ class Jobs:
             while time.monotonic() < end and not self.cancel.is_set():
                 if self.choice:
                     break
-                nearby = {}
-                for path, obj in objects.GetManagedObjects().items():
-                    props = obj.get("org.bluez.Device1", {})
-                    mac = str(props.get("Address", ""))
-                    if (
-                        path.startswith("/org/bluez/hci0/dev_")
-                        and re.fullmatch(MAC, mac)
-                        and not props.get("Paired")
-                        and "RSSI" in props
-                        and str(props.get("Name", ""))
-                        in (
-                            "Wireless Controller",
-                            "DualSense Wireless Controller",
-                            "DualSense Edge Wireless Controller",
-                        )
-                    ):
-                        nearby[mac] = str(path)
+                nearby = candidates(objects.GetManagedObjects())
                 if self.choice:
                     break
                 found = nearby
@@ -344,20 +359,26 @@ class Jobs:
             except Exception:
                 self.remove(mac)
                 raise
-            try:
+            with suppress(dbus.DBusException):
                 device.Disconnect(dbus_interface="org.bluez.Device1", timeout=5)
-            except dbus.DBusException:
-                pass
+        except dbus.DBusException as err:
+            print("scan", self.info.get("step"), err.get_dbus_name(), flush=True)
+            raise
         finally:
-            bus.close()  # BlueZ releases discovery when this unique client leaves.
+            try:
+                if restore_off:
+                    props_api.Set(
+                        "org.bluez.Adapter1", "Powered", dbus.Boolean(False), timeout=8
+                    )
+            finally:
+                bus.close()  # BlueZ releases discovery when this unique client leaves.
 
     def console(self):
         self.info = dict(action="console", step="wait")
         prefix = LOCAL.replace(":", "_") + "__"
         before = set(KEYS.glob(prefix + "*.ini"))
         accepted = None
-        peer = saved = None
-        initialized = False
+        session = ConsoleSession()
         proc = sp.Popen(
             [
                 INSTALL + "pcble2gamepad-pro-poc",
@@ -372,74 +393,63 @@ class Jobs:
             bufsize=0,
         )
         try:
-            end = time.monotonic() + 90
-            pending = b""
-            while time.monotonic() < end and not self.cancel.is_set():
-                if not select.select([proc.stdout], [], [], 0.25)[0]:
-                    continue
+            accepted = self.confirm_console(proc, session)
+        finally:
+            try:
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(6)
+                    except sp.TimeoutExpired:
+                        proc.kill()
+                        proc.wait()
+            finally:
+                pending_keys = set(KEYS.glob(prefix + "*.ini")) - before
+                if accepted:
+                    pending_keys.discard(console_key(accepted))
+                close_window(command, pending_keys)
+
+    def confirm_console(self, proc, session):
+        end = time.monotonic() + 90
+        pending = b""
+        confirming = None
+        while time.monotonic() < end and not self.cancel.is_set():
+            if select.select([proc.stdout], [], [], 0.15)[0]:
                 chunk = os.read(proc.stdout.fileno(), 8192)
                 if not chunk:
                     break
                 *lines, pending = (pending + chunk).split(b"\n")
+                if len(pending) > 16384:
+                    raise RuntimeError("Invalid pairing response.")
                 for raw in lines:
-                    line = raw.decode(errors="replace")
-                    match = re.search(
-                        r"\] (pairing_key_saved|l2cap_connected) peer=(" + MAC + ")",
-                        line,
-                    )
-                    if match:
-                        if match[1] == "pairing_key_saved":
-                            saved = match[2]
-                        else:
-                            peer = match[2]
-                    if "] initialization_observed " in line:
-                        initialized = True
-                if (
-                    initialized
-                    and peer
-                    and console_key(peer).is_file()
-                    and (saved == peer or peer in consoles(config()))
+                    session.observe(raw.decode(errors="replace"))
+                    if confirming and (
+                        session.peer != confirming or not session.initialized
+                    ):
+                        raise RuntimeError("The console disconnected. Pair again.")
+            peer = session.peer
+            if not session.initialized or not peer:
+                continue
+            if not confirming:
+                if not console_key(peer).is_file() or (
+                    session.saved != peer and peer not in consoles(config())
                 ):
-                    self.info = dict(action="console", step="confirm", peer=peer)
-                    while time.monotonic() < end and not self.cancel.wait(0.15):
-                        if self.choice == peer:
-                            choose_console(peer)
-                            accepted = peer
-                            if proc.poll() is None:
-                                try:
-                                    proc.stdin.write(b"buttons 08 00 00\n")
-                                    time.sleep(0.6)
-                                except BrokenPipeError:
-                                    pass
-                            return
+                    continue
+                confirming = peer
+                self.info = dict(action="console", step="confirm", peer=peer)
+            if self.choice == confirming and not self.cancel.is_set():
+                if proc.poll() is not None or not console_key(peer).is_file():
                     break
-            if not self.cancel.is_set():
-                raise RuntimeError(
-                    "Pairing timed out. Open Change Grip/Order on the console and try again."
-                )
-        finally:
-            if proc.poll() is None:
-                proc.terminate()
-                try:
-                    proc.wait(6)
-                except sp.TimeoutExpired:
-                    proc.kill()
-                    proc.wait()
-            for key in set(KEYS.glob(prefix + "*.ini")) - before:
-                if not accepted or key != console_key(accepted):
-                    key.unlink(missing_ok=True)
-            for prop in ("Discoverable", "Pairable"):
-                command(
-                    "busctl",
-                    "set-property",
-                    "org.bluez",
-                    "/org/bluez/hci0",
-                    "org.bluez.Adapter1",
-                    prop,
-                    "b",
-                    "false",
-                    check=False,
-                )
+                choose_console(peer)
+                with suppress(BrokenPipeError):
+                    proc.stdin.write(b"buttons 08 00 00\n")
+                    time.sleep(0.6)
+                return peer
+        if not self.cancel.is_set():
+            raise RuntimeError(
+                "Pairing timed out. Open Change Grip/Order on the console and try again."
+            )
+        return None
 
 
 jobs = Jobs()
@@ -464,6 +474,7 @@ def status():
         active=active,
         paused=PAUSE.exists(),
         job=jobs.info,
+        mapping=mapping(cfg),
         settings={k: int(cfg.get(k, EXTRA_DEFAULTS.get(k))) for k in LIMITS},
         profile=profile,
         buttonWait=wait,
@@ -498,6 +509,16 @@ def dispatch(req):
         else:
             raise ValueError()
         return {"ok": True}
+    if action == "remap":
+        layout = checked_map(req.get("mapping"))
+        current = mapping(config())
+        if checked_map(req.get("base")) != current:
+            return {
+                "error": "Mapping changed in another tab. Reload the current layout."
+            }
+        if layout != current:
+            update({"DS_MAP": ",".join(map(str, layout))})
+        return {"mapping": layout}
     if action == "rumble":
         value = req.get("value")
         if type(value) is not int or not 0 <= value <= 100:
@@ -523,7 +544,16 @@ class Handler(socketserver.StreamRequestHandler):
     def handle(self):
         self.request.settimeout(4)
         try:
-            reply = dispatch(json.loads(self.rfile.readline(4096)))
+            line = self.rfile.readline(4096)
+            if not line.endswith(b"\n"):
+                raise ValueError()
+            req = json.loads(line)
+            if not isinstance(req, dict) or type(req.get("action")) is not str:
+                raise ValueError()
+            if req == {"action": "inputs"}:
+                handoff(self.request, meter.inputs.stream)
+                return
+            reply = dispatch(req)
         except (ValueError, KeyError, TypeError, RecursionError):
             reply = {"error": "Invalid selection or another operation is running."}
         except Exception as err:

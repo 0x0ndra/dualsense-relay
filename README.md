@@ -14,8 +14,10 @@ Use a wireless DualSense on a Nintendo Switch 2 with a Raspberry Pi 5. The Pi ha
 
 ## What it does
 
+- **Switch languages.** Use CZ or EN in the header to change the dashboard language. Relay remembers your choice in this browser.
+- **Watch live inputs.** Press a button, move either stick or squeeze a trigger to see it on the dashboard. The button map highlights the matching Switch controls.
 - **Look up any button.** Open the [interactive button map](docs/controls.md#button-map) and select either controller to see the matching input. You can also display Switch labels on the DualSense.
-- **Set two shortcuts.** Click the left or right third of the touchpad for L3 or R3. Pick other actions in Settings, adjust trigger activation and see button latency on the Pi in Overview.
+- **[Remap controls](docs/controls.md#remap-buttons).** Choose a source by pressing it or selecting it on the diagram. Change buttons, all three touchpad zones, stick directions and clicks. Preview changes and save without reconnecting.
 - **Play without the dashboard.** Wake the console and press PS. Hold mute for two seconds to disconnect. The default idle timeout is ten minutes.
 - **Feel game feedback.** The bridge translates rumble intensity, drives the player LEDs, and generates four local trigger profiles. Tap mute to switch profiles. Adjust vibration in the dashboard while playing.
 - **Use motion controls.** Relay translates gyro and accelerometer data when a game requests motion input.

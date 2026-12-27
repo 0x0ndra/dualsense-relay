@@ -77,7 +77,7 @@ static void start_timeline(void) {
     close(fd);
 }
 
-/* Read just the gain from the root-owned panel config after an atomic save.
+/* Read gain and the button map from the root-owned panel config after an atomic save.
  * No disk polling, subprocess or new radio connection. */
 static void read_gain(const char *path) {
     g_autofree char *data = NULL;
@@ -86,6 +86,16 @@ static void read_gain(const char *path) {
     guint64 value = 0;
     gboolean valid = FALSE;
     for (int i = 0; lines[i]; i++) {
+        if (g_str_has_prefix(lines[i], "DS_MAP=")) {
+            DsMap next;
+            if (ds_map_parse(&next, lines[i]+7) &&
+                (!controls.mapped || memcmp(&next, &controls.map, sizeof(next)))) {
+                controls.map = next;
+                controls.mapped = true;
+                mute_since = 0;
+                controls.clicked = false;
+            }
+        }
         if (g_str_has_prefix(lines[i], "DS_RUMBLE="))
             valid = g_ascii_string_to_unsigned(lines[i] + strlen("DS_RUMBLE="),
                                                10, 0, 100, &value, NULL);
@@ -348,6 +358,7 @@ static gboolean process_input(const uint8_t *packet, size_t size) {
         invalid_reports++;
         return FALSE;
     }
+    if (enhanced || controls.mapped) ds_controls(&controls, &input);
     if (enhanced && input.extended) {
         gint64 now = g_get_monotonic_time();
         if (!motion.valid) log_event("source_enhanced", source);
@@ -371,7 +382,6 @@ static gboolean process_input(const uint8_t *packet, size_t size) {
             last_change = now;
         }
     }
-    if (enhanced) ds_controls(&controls, &input);
     return apply(input.sticks, input.buttons, received_at);
 }
 
@@ -421,6 +431,7 @@ gboolean ds_source_configure(const char *mac, ProState *controller, gint64 *rele
         .right = setting("DS_PAD_RIGHT", DS_R3, 0, DS_SHORTCUTS - 1),
         .threshold = setting("DS_TRIGGER_POINT", 0, 0, 100),
     };
+    controls.mapped = ds_map_parse(&controls.map, g_getenv("DS_MAP"));
     ds_pacer.fast_buttons = setting("DS_FAST_BUTTONS", 1, 0, 1);
     return TRUE;
 }
@@ -433,8 +444,9 @@ void ds_source_set_hooks(DsSourceHook ready, DsSourceHook closed) {
     on_closed = closed;
 }
 
-gboolean ds_source_take(int index, int client, const char *address) {
-    if (index < 0 || index >= 2 || !ds_source_enabled() || g_ascii_strcasecmp(address, source))
+gboolean ds_source_take(int index, int client, const char *address, uint8_t level) {
+    if (index < 0 || index >= 2 || client < 0 || !address || !ds_source_enabled() ||
+        level < BT_SECURITY_MEDIUM || g_ascii_strcasecmp(address, source))
         return FALSE;
     if (channels[index] >= 0) {
         close(client);
@@ -475,8 +487,8 @@ static gboolean accept_source(gint fd, GIOCondition cond, gpointer user) {
     struct bt_security security = {0};
     socklen_t len = sizeof(security);
     if (getsockopt(client, SOL_BLUETOOTH, BT_SECURITY, &security, &len) < 0 ||
-        security.level < BT_SECURITY_MEDIUM ||
-        !ds_source_take(GPOINTER_TO_INT(user), client, address)) {
+        len < sizeof(security.level) ||
+        !ds_source_take(GPOINTER_TO_INT(user), client, address, security.level)) {
         log_event("source_rejected", "Untrusted Bluetooth channel");
         close(client);
     }
@@ -527,27 +539,35 @@ size_t ds_source_link_key(const char *adapter, uint8_t out[DS_SOURCE_LINK_KEY_SI
     if (!ds_source_enabled() || !adapter || bachk(adapter) != 0) return 0;
     g_autofree char *path = g_strdup_printf("/var/lib/bluetooth/%s/%s/info", adapter, source);
     g_autoptr(GKeyFile) info = g_key_file_new();
-    g_autofree char *hex = NULL;
-    if (g_key_file_load_from_file(info, path, G_KEY_FILE_NONE, NULL))
-        hex = g_key_file_get_string(info, "LinkKey", "Key", NULL);
-    if (!hex || strlen(hex) != 32 || strspn(hex, "0123456789abcdefABCDEF") != 32) {
-        log_event("source_key_error", "Missing or malformed pairing record for selected adapter");
+    if (!g_key_file_load_from_file(info, path, G_KEY_FILE_NONE, NULL) ||
+        !ds_source_parse_bond(info, out)) {
+        log_event("source_key_error", "Missing or invalid DualSense pairing record");
         return 0;
     }
+    return DS_SOURCE_LINK_KEY_SIZE;
+}
+
+gboolean ds_source_parse_bond(GKeyFile *info, uint8_t out[DS_SOURCE_LINK_KEY_SIZE]) {
+    if (!ds_source_enabled()) return FALSE;
+    int vendor = g_key_file_get_integer(info, "DeviceID", "Vendor", NULL);
+    int product = g_key_file_get_integer(info, "DeviceID", "Product", NULL);
+    if (vendor != 1356 || (product != 3302 && product != 3570)) return FALSE;
+    g_autofree char *hex = g_key_file_get_string(info, "LinkKey", "Key", NULL);
+    if (!hex || strlen(hex) != 32 || strspn(hex, "0123456789abcdefABCDEF") != 32)
+        return FALSE;
+    /* SSP combination keys only. Legacy, debug and changed keys are not pad bonds. */
+    int type = g_key_file_get_integer(info, "LinkKey", "Type", NULL);
+    if (type != 4 && type != 5 && type != 7 && type != 8) return FALSE;
     g_autoptr(GError) error = NULL;
-    int type = g_key_file_get_integer(info, "LinkKey", "Type", &error);
-    int pin = error ? -1 : g_key_file_get_integer(info, "LinkKey", "PINLength", &error);
-    if (error || type < 0 || type > 8 || pin < 0 || pin > 16) {
-        log_event("source_key_error", "Invalid pairing metadata");
-        return 0;
-    }
+    int pin = g_key_file_get_integer(info, "LinkKey", "PINLength", &error);
+    if (error || pin < 0 || pin > 16) return FALSE;
     memset(out, 0, DS_SOURCE_LINK_KEY_SIZE);
     str2ba(source, (bdaddr_t *)out);
     out[7] = (uint8_t)type;
     for (int i = 0; i < 16; ++i)
         out[8+i] = (uint8_t)(g_ascii_xdigit_value(hex[2*i]) * 16 + g_ascii_xdigit_value(hex[2*i+1]));
     out[24] = (uint8_t)pin;
-    return DS_SOURCE_LINK_KEY_SIZE;
+    return TRUE;
 }
 
 void ds_source_close(void) {

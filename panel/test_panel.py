@@ -56,7 +56,11 @@ class Panel(unittest.TestCase):
         admin.update(SETTINGS)
         admin.console_key(NS).touch()
         (root / DS).mkdir()
-        (root / DS / "info").write_text("Vendor=1356\nProduct=3302\n[LinkKey]\n")
+        (root / DS / "info").write_text(
+            "[DeviceID]\nVendor=1356\nProduct=3302\n[LinkKey]\nKey="
+            + "AB" * 16
+            + "\nType=4\nPINLength=0\n"
+        )
 
     def test_first_boot(self):
         admin.update({"GAMEPAD_MAC": "", "SWITCH_MAC": ""})
@@ -71,6 +75,81 @@ class Panel(unittest.TestCase):
         admin.jobs.worker("forgetConsole", NS)
         self.assertTrue(admin.jobs.info["error"])
         self.assertTrue(admin.console_key(NS).exists())
+
+    def test_scan_radio_lifecycle(self):
+        for powered, fail in ((False, False), (True, False), (False, True)):
+            with self.subTest(powered=powered, fail=fail):
+                dbus = Mock(Boolean=bool, DBusException=LookupError)
+                bus = dbus.SystemBus.return_value
+                radio = dbus.Interface.return_value
+                radio.Get.return_value = powered
+                events = []
+                radio.Set.side_effect = lambda iface, key, value, events=events, **kw: (
+                    events.append(value)
+                )
+                radio.SetDiscoveryFilter.side_effect = lambda *args, events=events: (
+                    events.append("filter")
+                )
+                radio.StartDiscovery.side_effect = lambda events=events: events.append(
+                    "start"
+                )
+                bus.close.side_effect = lambda events=events: events.append("close")
+                job = admin.Jobs()
+                job.cancel.set()
+                if fail:
+                    radio.StartDiscovery.side_effect = RuntimeError("scan failed")
+                with patch.dict("sys.modules", {"dbus": dbus}):
+                    if fail:
+                        with self.assertRaisesRegex(RuntimeError, "scan failed"):
+                            job.scan()
+                    else:
+                        job.scan()
+                expected = ["filter"] if fail else ["filter", "start"]
+                if not powered:
+                    expected = [True, *expected, False]
+                self.assertEqual(events, [*expected, "close"])
+
+    def test_scan_selects_second_pad_without_losing_first(self):
+        path = "/org/bluez/hci0/dev_" + OTHER.replace(":", "_")
+        dbus = Mock(Boolean=bool, DBusException=LookupError)
+        radio = dbus.Interface.return_value
+        radio.Get.return_value = False
+        radio.GetManagedObjects.return_value = {
+            path: {
+                "org.bluez.Device1": {
+                    "Address": OTHER,
+                    "Name": "DualSense Wireless Controller",
+                    "Paired": False,
+                    "RSSI": -50,
+                }
+            }
+        }
+        job = admin.jobs
+
+        def choose(_):
+            self.assertEqual(job.info["found"], [OTHER])
+            job.choice = OTHER
+
+        def pair(target):
+            self.assertEqual(target, path)
+            radio.StopDiscovery.assert_called_once()
+            self.assertEqual(radio.Set.call_count, 1)
+            (admin.BLUEZ / OTHER).mkdir()
+            (admin.BLUEZ / OTHER / "info").write_bytes(
+                (admin.BLUEZ / DS / "info").read_bytes()
+            )
+
+        agent = Mock(pair=pair)
+        with (
+            patch.dict("sys.modules", {"dbus": dbus, "pair_agent": agent}),
+            patch.object(job.cancel, "wait", side_effect=choose),
+        ):
+            job.scan()
+        self.assertTrue(admin.pad(DS))
+        self.assertTrue(admin.pad(OTHER))
+        self.assertEqual(admin.config()["GAMEPAD_MAC"], OTHER)
+        self.assertEqual(admin.config()["SWITCH_MAC"], NS)
+        radio.Set.assert_called_with("org.bluez.Adapter1", "Powered", False, timeout=8)
 
     def test_live_gain(self):
         before = admin.config()
@@ -87,16 +166,55 @@ class Panel(unittest.TestCase):
     def test_delay_ring(self):
         path = admin.ETC / "samples"
         self.assertIsNone(meter.button_delays(path))
-        for seq, expected in [(0, []), (1, None), (6, [0, 1, 2]), (128, list(range(64))),
-                              (132, list(range(2, 64)) + [0, 1])]:
+        for seq, expected in [
+            (0, []),
+            (1, None),
+            (6, [0, 1, 2]),
+            (128, list(range(64))),
+            (132, list(range(2, 64)) + [0, 1]),
+        ]:
             path.write_bytes(struct.pack("=65I", seq, *range(64)))
             self.assertEqual(meter.button_delays(path), expected)
 
+    def test_remap(self):
+        admin.update({"DS_PAD_LEFT": 9, "DS_PAD_RIGHT": 11})
+        base = admin.mapping(admin.config())
+        self.assertEqual(len(base), 29)
+        self.assertEqual(base[19:21], [9, 11])
+        saved = base.copy()
+        saved[0], saved[9], saved[10], saved[19], saved[-1] = 14, 10, 9, 27, 21
+        before = admin.config()
+        req = dict(action="remap", base=base, mapping=saved)
+        for bad in [
+            saved[:-1],
+            saved + [0],
+            "1,2",
+            [True] * 29,
+            [-1] * 29,
+            [28] * 29,
+            ["0\nx=1"] * 29,
+        ]:
+            with self.assertRaises(ValueError):
+                admin.dispatch({**req, "mapping": bad})
+        self.assertEqual(admin.config(), before)
+        self.assertEqual(admin.dispatch(req)["mapping"], saved)
+        self.assertEqual(admin.mapping(admin.config()), saved)
+        self.assertIn("error", admin.dispatch({**req, "mapping": base}))
+        self.assertEqual(admin.mapping(admin.config()), saved)
+        self.assertEqual(admin.config().pop("DS_MAP"), ",".join(map(str, saved)))
+        self.assertEqual(
+            {k: v for k, v in admin.config().items() if k != "DS_MAP"}, before
+        )
+        admin.command.assert_not_called()
+
     def test_controls_upgrade(self):
         admin.command.return_value = ""
-        expected = dict(DS_PAD_LEFT=1, DS_PAD_RIGHT=2, DS_TRIGGER_POINT=0, DS_FAST_BUTTONS=1)
+        expected = dict(
+            DS_PAD_LEFT=1, DS_PAD_RIGHT=2, DS_TRIGGER_POINT=0, DS_FAST_BUTTONS=1
+        )
         old = "".join(
-            line for line in admin.ENV.read_text().splitlines(True)
+            line
+            for line in admin.ENV.read_text().splitlines(True)
             if line.partition("=")[0] not in expected
         )
         admin.ENV.write_text(old)
@@ -301,3 +419,250 @@ class Panel(unittest.TestCase):
             web.Handler.serve(h)
             self.assertEqual(h.reply.call_args[0][0], 403 if change else 200)
         web.bridge.assert_called_once()
+
+    def test_bond_validation(self):
+        path = admin.BLUEZ / DS / "info"
+        valid = path.read_text()
+        for field, invalid in [
+            ("Product=3302", "Product=0"),
+            ("Vendor=1356", "Vendor=1"),
+            ("Type=4", "Type=3"),
+            ("PINLength=0", "PINLength=17"),
+            ("[DeviceID]", "[Other]"),
+            ("[LinkKey]", "[Other]"),
+            ("AB" * 16, "AB" * 15),
+            ("AB" * 16, "X" * 32),
+            ("Type=4", "Type=4\nType=5"),
+        ]:
+            with self.subTest(field=field):
+                path.write_text(valid.replace(field, invalid))
+                self.assertFalse(admin.ready(admin.config()))
+        path.write_text(valid.replace("3302", "3570"))
+        self.assertTrue(admin.pad(DS))
+        path.rename(path.with_suffix(".old"))
+        path.symlink_to(path.with_suffix(".old"))
+        self.assertFalse(admin.pad(DS))
+
+    def test_discovery_identity(self):
+        path = "/org/bluez/hci0/dev_" + DS.replace(":", "_")
+        fields = {
+            "Address": DS,
+            "Name": "Wireless Controller",
+            "Paired": False,
+            "RSSI": -42,
+        }
+        for change in ({"Address": OTHER}, {"Name": "Unknown"}, {"Paired": True}, {}):
+            found = admin.candidates(
+                {path: {"org.bluez.Device1": {**fields, **change}}}
+            )
+            self.assertEqual(found, {} if change else {DS: path})
+        for missing in ("RSSI", "Paired"):
+            props = fields.copy()
+            del props[missing]
+            self.assertFalse(admin.candidates({path: {"org.bluez.Device1": props}}))
+
+    def test_console_disconnect_resets_handshake(self):
+        session = admin.ConsoleSession()
+        session.observe("[x] initialization_observed done")
+        self.assertFalse(session.initialized)
+        session.observe(f"[x] l2cap_connected peer={NS} psm=19")
+        session.observe("[x] initialization_observed done")
+        self.assertTrue(session.initialized)
+        session.observe(f"[x] l2cap_connected peer={OTHER} psm=17")
+        self.assertFalse(session.initialized)
+        session.observe(f"[x] pairing_key_saved peer={OTHER} persistent=true")
+        session.observe("[x] link_closed done")
+        self.assertIsNone(session.peer)
+        self.assertIsNone(session.saved)
+
+    def test_cancel_console_reaps_keys_and_closes_radio_on_failure(self):
+        staged = admin.console_key(OTHER)
+        proc = Mock()
+        proc.poll.return_value = None
+        proc.wait.side_effect = [admin.sp.TimeoutExpired("test", 6), 0]
+        proc.terminate.side_effect = staged.touch
+        admin.jobs.cancel.set()
+        admin.command.side_effect = [TimeoutError(), ""]
+        with (
+            patch.object(admin.sp, "Popen", return_value=proc),
+            self.assertRaises(TimeoutError),
+        ):
+            admin.jobs.console()
+        proc.kill.assert_called_once()
+        self.assertEqual(
+            [call.args[-3:] for call in admin.command.call_args_list],
+            [("Pairable", "b", "false"), ("Discoverable", "b", "false")],
+        )
+        self.assertFalse(staged.exists())
+        self.assertTrue(admin.console_key(NS).exists())
+
+    def test_reject_ambiguous_headers_and_incomplete_body(self):
+        import io
+
+        for key, value, duplicate, expected in [
+            ("Origin", "other", True, 403),
+            ("X-Forwarded-Host", web.HOST, True, 403),
+            ("X-Forwarded-For", web.ADMIN, True, 403),
+            ("X-Forwarded-For", web.ADMIN + ", other", False, 403),
+            ("X-Relay", "1", True, 403),
+            ("Content-Type", "application/json", True, 403),
+            ("Content-Length", "19", True, 403),
+            ("Content-Length", "+19", False, 400),
+            ("Content-Length", "20", False, 400),
+            ("Content-Length", "2049", False, 413),
+            ("Transfer-Encoding", "", False, 403),
+        ]:
+            headers = Message()
+            for name, val in {
+                "X-Forwarded-Host": web.HOST,
+                "X-Forwarded-For": web.ADMIN,
+                "Origin": "https://" + web.HOST,
+                "X-Relay": "1",
+                "Content-Type": "application/json",
+                "Content-Length": "19",
+            }.items():
+                headers[name] = val
+            if not duplicate:
+                del headers[key]
+            headers[key] = value
+            handler = Mock(
+                command="POST",
+                path="/api",
+                headers=headers,
+                rfile=io.BytesIO(b'{"action":"status"}'),
+            )
+            web.Handler.serve(handler)
+            self.assertEqual(handler.reply.call_args.args[0], expected, key)
+        web.bridge.assert_not_called()
+
+    def test_private_rpc_rejects_partial_messages(self):
+        import io
+
+        for line in (b'{"action":"pause"}', b"[]\n", b"{}\n", b" " * 4096 + b"\n"):
+            handler = Mock(rfile=io.BytesIO(line), wfile=io.BytesIO())
+            with patch.object(admin, "dispatch") as dispatch:
+                admin.Handler.handle(handler)
+            dispatch.assert_not_called()
+            self.assertIn(b'"error"', handler.wfile.getvalue())
+
+    def test_meter_filters_and_expires_samples(self):
+        sampler = meter.Meter()
+        sampler.target = 11
+        sampler.latest = 10
+        sampler.thread = Mock()
+        packet = bytearray(88)
+        packet[:3] = bytes([2, 11, 0])
+        packet[9:11] = b"\xa1\x31"
+        packet[64] = 0x17
+        packet[84:] = zlib.crc32(packet[9:84]).to_bytes(4, "little")
+        sock = Mock()
+
+        def frame(us):
+            return packet, [(0, 1, b"\x01"), (0, 2, struct.pack("@ll", 10, us))]
+
+        def end():
+            sampler.latest = 0
+            return packet, []
+
+        data = iter([(packet, []), (b"", frame(0)[1]), frame(0), frame(250000)])
+        sock.recvmsg.side_effect = lambda *args: next(data, None) or end()
+        fake = Mock(SOL_HCI=0)
+        fake.socket.return_value.__enter__ = Mock(return_value=sock)
+        fake.socket.return_value.__exit__ = Mock(return_value=False)
+        with patch.object(meter, "socket", fake), patch.object(meter, "time") as clock:
+            clock.monotonic.return_value = 10
+            sampler.measure()
+            sampler.latest = 10
+            result = sampler.snapshot(11)
+        self.assertEqual(result, {"battery": 70, "charging": True, "gaps": [250.0]})
+        self.assertEqual(sampler.snapshot(None)["gaps"], [])
+        self.assertIsNone(sampler.power)
+
+    def test_unconfirmed_console_cannot_survive_disconnect(self):
+        proc = Mock()
+        proc.stdout.fileno.return_value = 7
+        lines = [
+            f"[x] l2cap_connected peer={NS} psm=19\n[x] initialization_observed done\n".encode(),
+            b"[x] link_closed done\n",
+        ]
+        with (
+            patch.object(admin.select, "select", return_value=([7], [], [])),
+            patch.object(admin.os, "read", side_effect=lines),
+            self.assertRaises(RuntimeError),
+        ):
+            admin.jobs.confirm_console(proc, admin.ConsoleSession())
+        proc.stdin.write.assert_not_called()
+        self.assertEqual(admin.config()["SWITCH_MAC"], NS)
+
+    def test_status_and_worker_dispatch(self):
+        admin.command.side_effect = [
+            f"ACL {DS} handle 9 state 1 lm MASTER AUTH ENCRYPT",
+            "active",
+            "t dualsense reports=1 trigger=2",
+        ]
+        with (
+            patch.object(admin.meter, "snapshot", return_value={}) as meter_read,
+            patch.object(admin, "button_delays", return_value=[]),
+        ):
+            reply = admin.dispatch({"action": "status"})
+        meter_read.assert_called_once_with(9)
+        self.assertTrue(reply["padUp"])
+        self.assertFalse(reply["consoleUp"])
+        self.assertEqual(reply["profile"], 2)
+        admin.command.side_effect = None
+        admin.dispatch({"action": "pause"})
+        admin.jobs.thread.join(1)
+        self.assertFalse(admin.jobs.busy())
+        self.assertTrue(admin.PAUSE.exists())
+        self.assertFalse(admin.jobs.info["error"])
+
+    def test_failed_pairing_removes_only_the_new_device(self):
+        path = "/org/bluez/hci0/dev_" + OTHER.replace(":", "_")
+        dbus = Mock(Boolean=bool, DBusException=LookupError)
+        radio = dbus.Interface.return_value
+        radio.GetManagedObjects.return_value = {
+            path: {
+                "org.bluez.Device1": {
+                    "Address": OTHER,
+                    "Paired": False,
+                    "RSSI": -42,
+                    "Name": "Wireless Controller",
+                }
+            }
+        }
+        job = admin.jobs
+        with (
+            patch.dict("sys.modules", {"dbus": dbus, "pair_agent": Mock()}),
+            patch.object(
+                job.cancel, "wait", side_effect=lambda _: setattr(job, "choice", OTHER)
+            ),
+            patch.object(admin.time, "sleep"),
+            self.assertRaises(RuntimeError),
+        ):
+            job.scan()
+        device = dbus.SystemBus.return_value.get_object.return_value
+        device.RemoveDevice.assert_called_once()
+        dbus.ObjectPath.assert_called_once_with(path)
+        device.Set.assert_not_called()
+        self.assertEqual(admin.config()["GAMEPAD_MAC"], DS)
+        self.assertTrue(admin.pad(DS))
+
+    def test_language_links_only_affect_the_page(self):
+        for path, code in [
+            ("/?lang=cs", 200),
+            ("/?lang=en", 200),
+            ("/locale.js", 200),
+            ("/../admin.py?lang=cs", 404),
+            ("/api?lang=en", 403),
+        ]:
+            headers = Message()
+            headers["X-Forwarded-For"] = web.ADMIN
+            headers["X-Forwarded-Host"] = web.HOST
+            handler = Mock(
+                command="POST" if path.startswith("/api") else "GET",
+                headers=headers,
+                path=path,
+            )
+            web.Handler.serve(handler)
+            self.assertEqual(handler.reply.call_args.args[0], code, path)
+        web.bridge.assert_not_called()

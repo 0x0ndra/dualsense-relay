@@ -1,0 +1,159 @@
+// Run against synthetic local data. No network request reaches a real bridge.
+const { chromium } = require("playwright-core");
+const assert = require("node:assert/strict");
+const path = require("node:path");
+
+async function check(browser, lang, width) {
+  const cs = lang === "cs";
+  const page = await browser.newPage({
+    locale: cs ? "cs-CZ" : "en-US",
+    viewport: { width, height: 900 },
+    reducedMotion: "reduce",
+  });
+  const errors = [],
+    actions = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.setDefaultTimeout(5000);
+  const state = {
+    active: true,
+    paused: false,
+    padUp: false,
+    consoleUp: false,
+    job: {},
+    pad: "Pad",
+    pads: ["Pad"],
+    console: "Switch",
+    consoles: ["Switch"],
+    clients: [],
+    settings: {
+      DS_TRIGGER_MODE: 2,
+      DS_TRIGGER_FORCE: 2,
+      DS_RUMBLE: 85,
+      DS_MOTION: 1,
+      DS_CONFIRM: 1,
+      DS_DEADZONE: 8,
+      DS_IDLE_MINUTES: 10,
+      DS_PAD_LEFT: 1,
+      DS_PAD_RIGHT: 2,
+      DS_FAST_BUTTONS: 1,
+      DS_TRIGGER_POINT: 0,
+    },
+    mapping: [
+      0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 19, 15, 16, 17, 18, 1, 2, 20, 21, 22, 23, 24,
+      25, 26, 27,
+    ],
+    gaps: [],
+    battery: null,
+    profile: null,
+    buttonDelays: [],
+  };
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.hostname !== "relay.invalid") return route.abort();
+    if (url.pathname !== "/api")
+      return route.fulfill({
+        path: path.join(
+          __dirname,
+          "public",
+          url.pathname === "/" ? "index.html" : path.basename(url.pathname),
+        ),
+      });
+    const { action, mac } = route.request().postDataJSON();
+    if (action === "status") return route.fulfill({ json: state });
+    actions.push([action, mac]);
+    if (action === "scan") state.job = { action, step: "choose", found: ["Other pad"] };
+    else if (action === "console") state.job = { action, step: "confirm", peer: "Other console" };
+    else state.job = { action: state.job.action, step: "done" };
+    return route.fulfill({ json: { ok: true } });
+  });
+  const click = (action) =>
+    page
+      .locator('[data-do="' + action + '"]')
+      .first()
+      .click();
+  async function checkView() {
+    await page
+      .locator("#state")
+      .getByText(cs ? "Pohotovost" : "Standby")
+      .waitFor({ state: "attached" });
+    assert.equal(await page.locator("html").getAttribute("lang"), lang);
+    await page.evaluate(() => document.fonts.ready);
+    for (const id of ["overview", "map", "settings", "devices"]) {
+      await page.locator('nav a[href="#' + id + '"]').click();
+      await page.locator("#" + id).waitFor();
+      const bounds = await page.evaluate(() => {
+        const rect = (s) => document.querySelector(s).getBoundingClientRect();
+        const nav = rect("nav"),
+          host = rect(".host");
+        return (
+          document.documentElement.scrollWidth <= innerWidth + 1 &&
+          (nav.top >= host.bottom || nav.right <= host.left)
+        );
+      });
+      assert.ok(bounds, lang + " " + width + " " + id + " overflow or overlap");
+      if (process.env.RELAY_PREVIEW && width === 390)
+        await page.screenshot({
+          path: path.join(process.env.RELAY_PREVIEW, lang + "-" + id + ".png"),
+        });
+    }
+  }
+  try {
+    await page.goto("https://relay.invalid/");
+    await checkView();
+    assert.deepEqual(actions, []);
+    await click("scan");
+    assert.equal(
+      await page.locator("#modalTitle").innerText(),
+      cs ? "Přidat DualSense" : "Add a DualSense",
+    );
+    await click("close");
+    assert.deepEqual(actions, []);
+    await click("scan");
+    await click("submit");
+    await click("choose");
+    await page.locator("dialog").waitFor({ state: "hidden" });
+    await click("console");
+    await click("submit");
+    await click("cancel");
+    await page.locator("dialog").waitFor({ state: "hidden" });
+    await click("console");
+    await click("submit");
+    await click("choose");
+    await page.locator("dialog").waitFor({ state: "hidden" });
+    assert.deepEqual(actions, [
+      ["scan", undefined],
+      ["choose", "Other pad"],
+      ["console", undefined],
+      ["cancel", ""],
+      ["console", undefined],
+      ["choose", "Other console"],
+    ]);
+    const next = cs ? "en" : "cs";
+    await page.locator('.languages button[lang="' + next + '"]').click();
+    await page.waitForURL("**/?lang=" + next + "#devices");
+    await page.locator("#devices").waitFor();
+    assert.equal(await page.locator("html").getAttribute("lang"), next);
+    await page.goto("https://relay.invalid/#nastaveni");
+    await page.locator("#settings").waitFor();
+    assert.equal(await page.locator("html").getAttribute("lang"), next);
+    assert.deepEqual(errors, []);
+    console.log("OK", lang, width);
+  } catch (e) {
+    console.error(errors, actions);
+    throw e;
+  } finally {
+    await page.close();
+  }
+}
+(async () => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
+  try {
+    for (const width of [390, 320, 840, 1024, 1280])
+      for (const lang of ["cs", "en"]) await check(browser, lang, width);
+  } finally {
+    await browser.close();
+  }
+})().catch((err) => {
+  console.error(err);
+  process.exitCode = 1;
+});

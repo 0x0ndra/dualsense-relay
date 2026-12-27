@@ -10,9 +10,14 @@
     <link rel="stylesheet" href="/map.css" />
     <link rel="stylesheet" href="/shortcuts.css" />
     <link rel="stylesheet" href="/live.css" />
+    <link rel="stylesheet" href="/remap.css" />
+    <link rel="stylesheet" href="/inputs.css" />
+    <script src="/locale.js" defer></script>
     <script src="/shortcuts.js" defer></script>
+    <script src="/remap.js" defer></script>
     <script src="/map.js" defer></script>
     <script src="/live.js" defer></script>
+    <script src="/inputs.js" defer></script>
     <script src="/app.js" defer></script>
   </head>
   <body>
@@ -26,6 +31,10 @@
           <a href="#settings"><i data-i="sliders-horizontal"></i>Settings</a>
         </nav>
         <div class="host">
+          <div class="languages" role="group" aria-label="Language">
+            <button type="button" lang="cs" aria-label="Čeština" title="Čeština">CZ</button>
+            <button type="button" lang="en" aria-label="English" title="English">EN</button>
+          </div>
           <span id="host"><b class="dot"></b>Bridge</span
           ><button
             class="round"

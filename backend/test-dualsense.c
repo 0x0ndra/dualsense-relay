@@ -160,6 +160,63 @@ static void pacing(void) {
 
 static void no_log(const char *event, const char *detail) { (void)event; (void)detail; }
 
+static void player_lights(void) {
+    const uint8_t expected[] = {0, 4, 31, 10, 31, 31, 31, 21, 31, 31, 31, 31, 31, 31, 31, 27};
+    for (unsigned i = 0; i < G_N_ELEMENTS(expected); i++) {
+        uint8_t out[DS_PACKET_SIZE];
+        DsEffects fx = {.lights=i};
+        ds_encode(&fx, 0, FALSE, out);
+        g_assert_cmpuint(out[47], ==, expected[i]);
+    }
+}
+
+static void admission(void) {
+    ProState state = {0};
+    gint64 release = 0;
+    int control[2];
+    const char *pad = "01:02:03:04:05:06";
+    g_assert_true(ds_source_configure(pad, &state, &release, no_log));
+    g_assert_cmpint(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, control), ==, 0);
+    for (int i = 0; i < 2; i++) {
+        g_assert_false(ds_source_take(i, control[0], pad, BT_SECURITY_LOW));
+        g_assert_false(ds_source_take(i, control[0], "10:11:12:13:14:15", BT_SECURITY_HIGH));
+    }
+    g_assert_false(ds_source_take(2, control[0], pad, BT_SECURITY_MEDIUM));
+    g_assert_true(ds_source_take(0, control[0], pad, BT_SECURITY_HIGH));
+    ds_source_close();
+    close(control[1]);
+}
+
+static void bond_record(void) {
+    ProState state = {0};
+    gint64 release = 0;
+    g_assert_true(ds_source_configure("01:02:03:04:05:06", &state, &release, no_log));
+    uint8_t out[DS_SOURCE_LINK_KEY_SIZE];
+    const char *valid = "[DeviceID]\nVendor=1356\nProduct=3302\n[LinkKey]\n"
+                        "Key=000000000000000000000000000000ff\nType=4\nPINLength=0\n";
+    g_autoptr(GKeyFile) info = g_key_file_new();
+    g_assert_true(g_key_file_load_from_data(info, valid, -1, G_KEY_FILE_NONE, NULL));
+    g_assert_true(ds_source_parse_bond(info, out));
+    g_assert_cmpuint(out[0], ==, 6);
+    g_assert_cmpuint(out[7], ==, 4);
+    g_assert_cmpuint(out[23], ==, 255);
+    g_assert_cmpuint(out[24], ==, 0);
+    const char *bad[][3] = {
+        {"DeviceID", "Vendor", "0"}, {"DeviceID", "Product", "0"},
+        {"LinkKey", "Key", "GG000000000000000000000000000000"}, {"LinkKey", "Key", "00"},
+        {"LinkKey", "Type", "3"}, {"LinkKey", "Type", "9"},
+        {"LinkKey", "PINLength", "17"}, {"LinkKey", "PINLength", NULL}
+    };
+    for (size_t i = 0; i < G_N_ELEMENTS(bad); ++i) {
+        g_assert_true(g_key_file_load_from_data(info, valid, -1, G_KEY_FILE_NONE, NULL));
+        if (bad[i][2]) g_key_file_set_string(info, bad[i][0], bad[i][1], bad[i][2]);
+        else g_key_file_remove_key(info, bad[i][0], bad[i][1], NULL);
+        memset(out, 0xaa, sizeof(out));
+        g_assert_false(ds_source_parse_bond(info, out));
+        for (size_t j = 0; j < sizeof(out); ++j) g_assert_cmpuint(out[j], ==, 0xaa);
+    }
+}
+
 static void save_gain(const char *dir, const char *contents) {
     g_autofree char *draft = g_build_filename(dir, "pending", NULL);
     g_autofree char *dest = g_build_filename(dir, "bridge.env", NULL);
@@ -177,8 +234,8 @@ static void loopback(void) {
     ProState state = {.vibration=true, .lights=1};
     gint64 release = 1;
     g_assert_true(ds_source_configure(addr, &state, &release, no_log));
-    g_assert_true(ds_source_take(0,control[0],addr));
-    g_assert_true(ds_source_take(1,data[0],addr));
+    g_assert_true(ds_source_take(0,control[0],addr,BT_SECURITY_MEDIUM));
+    g_assert_true(ds_source_take(1,data[0],addr,BT_SECURITY_MEDIUM));
     uint8_t simple[] = {0xa1,1,255,0,0,255,0x28,0,0,0,0};
     g_assert_cmpint(write(data[1], simple, sizeof(simple)), ==, sizeof(simple));
     g_assert_true(g_main_context_iteration(NULL, FALSE));
@@ -215,6 +272,15 @@ static void loopback(void) {
     ds_source_update(now+90000);
     g_assert_cmpint(recv(data[1],out,79,MSG_DONTWAIT), ==, 79);
     g_assert_cmpuint(out[6], ==, full / 2);
+    /* Updating the map on the same connection changes Cross from B to A.
+     * Invalid and incomplete layouts must leave the entire mapping intact. */
+    save_gain(dir, "DS_MAP=0,1,2,3,4,5,6,7,8,10,9,11,12,13,19,15,16,17,18,1,2,20,21,22,23,24,25,26,27\n");
+    for (int i=0; i<2; i++) {
+        g_assert_cmpint(write(data[1], simple, sizeof(simple)), ==, sizeof(simple));
+        g_assert_true(g_main_context_iteration(NULL, FALSE));
+        g_assert_cmpint(state.buttons[0], ==, 8);
+        save_gain(dir, "DS_MAP=0,1,2,3,bad\n");
+    }
     g_unlink(dest);
     g_rmdir(dir);
     ds_source_update(now+200000);
@@ -240,8 +306,8 @@ static void shared_radio(void) {
     ProState state = {.vibration=true};
     gint64 release = 0;
     g_assert_true(ds_source_configure(addr, &state, &release, no_log));
-    g_assert_true(ds_source_take(0,control[0],addr));
-    g_assert_true(ds_source_take(1,data[0],addr));
+    g_assert_true(ds_source_take(0,control[0],addr,BT_SECURITY_MEDIUM));
+    g_assert_true(ds_source_take(1,data[0],addr,BT_SECURITY_MEDIUM));
     ds_source_set_change_hook(dispatched);
     uint8_t input[] = {0xa1,1,128,128,128,128,8,0,0,0,0};
     for (int i = 0; i < 3; ++i) {
@@ -401,6 +467,69 @@ static void trigger_point(void) {
     g_assert_cmphex(simple.buttons[2],==,2);
 }
 
+static void remap(void) {
+    const char *map = "0,1,2,3,4,5,6,7,8,9,10,11,12,13,19,15,16,17,18,1,2,20,21,22,23,24,25,26,27";
+    DsControls c = {.mapped=true};
+    g_assert_true(ds_map_parse(&c.map,map));
+    g_assert_false(ds_map_parse(&c.map,"0,1"));
+    g_assert_false(ds_map_parse(&c.map,"28,1"));
+    g_autofree char *bad = g_strconcat(map,",0",NULL);
+    g_assert_false(ds_map_parse(&c.map,bad));
+    g_assert_cmpint(c.map.to[28],==,27);
+    for (int i=0; i<256; ++i) {
+        DsInput in={.extended=true,.sticks={i,255-i,0,255},.buttons={0xf0 | i%9,i,1}};
+        DsInput before=in;
+        ds_controls(&c,&in);
+        g_assert_cmpmem(in.sticks,4,before.sticks,4);
+        g_assert_cmpmem(in.buttons,3,before.buttons,3);
+    }
+    DsInput rest={.extended=true,.sticks={128,128,128,128},.buttons={8}};
+    DsInput in=rest;
+    c.map.to[DS_A]=DS_B;
+    c.map.to[DS_B]=DS_A;
+    in.buttons[0]=0x28;
+    ds_controls(&c,&in);
+    g_assert_cmpint(in.buttons[0],==,0x48);
+    c.map.to[DS_A]=DS_DISABLED;
+    c.map.to[DS_UP]=DS_B;
+    c.map.to[DS_RIGHT]=DS_DOWN;
+    in=rest; in.buttons[0]=0x41;
+    ds_controls(&c,&in);
+    g_assert_cmpint(in.buttons[0],==,0x24);
+    in=rest; in.mute=true;
+    c.map.to[14]=DS_HOME;
+    ds_controls(&c,&in);
+    g_assert_false(in.mute);
+    g_assert_cmpint(in.buttons[2],==,1);
+    in=rest; in.buttons[2]=2;
+    c.map.to[DS_CAPTURE]=DS_RELAY;
+    ds_controls(&c,&in);
+    g_assert_true(in.mute);
+    g_assert_cmpint(in.buttons[2],==,0);
+    c.map.to[21]=DS_ZR;
+    c.map.to[22]=DS_ANALOG+7;
+    c.map.to[DS_B]=DS_ANALOG+2;
+    in=rest; in.sticks[0]=218; in.sticks[1]=64; in.buttons[0]=0x28;
+    ds_controls(&c,&in);
+    g_assert_cmpint(in.sticks[2],==,38);
+    g_assert_cmpint(in.sticks[1],==,255);
+    g_assert_cmpint(in.buttons[1],==,8);
+    in=rest; in.sticks[1]=65;
+    ds_controls(&c,&in);
+    g_assert_cmpint(in.buttons[1],==,0);
+    for (unsigned i=0; i<DS_INPUTS; i++) {
+        for (unsigned j=0; j<DS_SHORTCUTS; j++) {
+            c.map.to[i]=j;
+            in=(DsInput){.extended=true,.mute=true,.buttons={0xf1,255,3},.sticks={0,255,255,0}};
+            ds_controls(&c,&in);
+            g_assert_cmpint(in.buttons[0]&15,<=,8);
+            ds_controls(&c,&rest);
+            g_assert_cmpint(rest.buttons[0],==,8);
+            g_assert_cmpint(rest.buttons[1]|rest.buttons[2]|rest.mute,==,0);
+        }
+    }
+}
+
 static void timeline(void) {
     DsTimeline h = {0};
     DsPacer p = {.timeline=&h};
@@ -456,6 +585,10 @@ int main(int argc, char **argv) {
     g_setenv("DS_TRIGGER_FORCE","2",TRUE);
     g_setenv("DS_RUMBLE","85",TRUE);
     g_setenv("DS_FEEDBACK_INTERVAL_US","15000",TRUE);
+    g_test_add_func("/ds/player-lights", player_lights);
+    g_test_add_func("/ds/admission", admission);
+    g_test_add_func("/ds/bond", bond_record);
+    g_test_add_func("/ds/remap",remap);
     g_test_add_func("/ds/decode",decode);
     g_test_add_func("/ds/motion",motion);
     g_test_add_func("/ds/effects",effects);

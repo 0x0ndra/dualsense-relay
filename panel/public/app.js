@@ -1,13 +1,22 @@
 "use strict";
+const { t } = locale;
 const $ = (id) => document.getElementById(id);
 const modal = $("modal"),
   form = $("settings-form");
-const profiles = ["Off", "Resistance", "Reactive", "Click"];
+const profiles = [
+  t("Off", "Vypnuto"),
+  t("Resistance", "Odpor"),
+  t("Reactive", "Reaktivní"),
+  t("Click", "Cvaknutí"),
+];
 const hints = [
-  "No added resistance.",
-  "Adds steady resistance when pressed.",
-  "Trigger resistance follows the intensity of in-game rumble.",
-  "Adds a short tactile click.",
+  t("No added resistance.", "Bez přidaného odporu."),
+  t("Adds steady resistance when pressed.", "Při stisku kladou spouště stálý odpor."),
+  t(
+    "Trigger resistance follows the intensity of in-game rumble.",
+    "Odpor spouští se mění podle intenzity vibrací ve hře.",
+  ),
+  t("Adds a short tactile click.", "Při stisku ucítíš krátké cvaknutí."),
 ];
 const defaults = {
   ...relayControls.initial,
@@ -37,7 +46,9 @@ const esc = (value) =>
   );
 function route() {
   const pages = ["overview", "map", "devices", "settings"];
-  const page = pages.includes(location.hash.slice(1)) ? location.hash.slice(1) : pages[0];
+  const legacy = { prehled: "overview", zarizeni: "devices", nastaveni: "settings" };
+  const hash = location.hash.slice(1);
+  const page = pages.includes(hash) ? hash : Object.hasOwn(legacy, hash) ? legacy[hash] : pages[0];
   for (const name of pages) $(name).hidden = page !== name;
   document.querySelectorAll("nav a").forEach((a) => {
     if (a.hash === "#" + page) a.setAttribute("aria-current", "page");
@@ -62,12 +73,24 @@ function toast(msg) {
 }
 function graph(data) {
   const show = data.length > 0;
-  tag("live", show, show ? "Live" : "Idle");
+  tag("live", show, show ? t("Live", "Živě") : t("Idle", "Neaktivní"));
   const recent = data.slice(-4);
   const average = recent.reduce((a, b) => a + b, 0) / recent.length;
-  text("ms", show ? average.toFixed(1) : "–");
+  text(
+    "ms",
+    show
+      ? average.toLocaleString(locale.lang, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+      : "–",
+  );
   text("rate", show ? Math.round(1000 / average) + " Hz" : "");
-  text("empty", show ? "" : state.padUp ? "Collecting samples…" : "Waiting for controller");
+  text(
+    "empty",
+    show
+      ? ""
+      : state.padUp
+        ? t("Collecting samples…", "Sbírám vzorky…")
+        : t("Waiting for controller", "Čekám na ovladač"),
+  );
   const hi = Math.max(12, Math.ceil(Math.max(...data) + 1));
   const lo = Math.max(0, Math.min(5, Math.floor(Math.min(...data) - 1)));
   const points = data.map((v, i) => [
@@ -122,38 +145,68 @@ function devices(s) {
     s.pads
       .map((mac) =>
         device(
-          "DualSense" + (mac === s.pad ? (s.padUp ? " · Connected" : " · Selected") : ""),
+          "DualSense" +
+            (mac === s.pad
+              ? s.padUp
+                ? t(" · Connected", " · Připojeno")
+                : t(" · Selected", " · Vybráno")
+              : ""),
           mac,
-          (mac !== s.pad ? button("select", "Select", mac) : "") +
-            button("forgetPad", "Forget", mac, "danger"),
+          (mac !== s.pad ? button("select", t("Select", "Vybrat"), mac) : "") +
+            button("forgetPad", t("Forget", "Odpárovat"), mac, "danger"),
         ),
       )
-      .join("") || "<p>Add a DualSense to get started.</p>";
+      .join("") ||
+    t("<p>Add a DualSense to get started.</p>", "<p>Začni přidáním ovladače DualSense.</p>");
   $("console").innerHTML =
     s.consoles
       .map((mac) =>
         device(
-          "Switch 2" + (mac === s.console ? (s.consoleUp ? " · Connected" : " · Selected") : ""),
+          "Switch 2" +
+            (mac === s.console
+              ? s.consoleUp
+                ? t(" · Connected", " · Připojeno")
+                : t(" · Selected", " · Vybráno")
+              : ""),
           mac,
-          (mac !== s.console ? button("selectConsole", "Select", mac) : "") +
-            button("forgetConsole", "Forget", mac, "danger"),
+          (mac !== s.console ? button("selectConsole", t("Select", "Vybrat"), mac) : "") +
+            button("forgetConsole", t("Forget", "Odpárovat"), mac, "danger"),
         ),
       )
-      .join("") || "<p>Pair a console using the Controllers menu.</p>";
+      .join("") ||
+    t(
+      "<p>Pair a console using the Controllers menu.</p>",
+      "<p>Na konzoli otevři nabídku Controllers a spusť párování.</p>",
+    );
   $("access").hidden = !s.clients;
   $("clients").innerHTML = (s.clients || [])
-    .map((ip) => device("Allowed device", ip, button("deny", "Remove", ip, "danger")))
+    .map((ip) =>
+      device(
+        t("Allowed device", "Povolené zařízení"),
+        ip,
+        button("deny", t("Remove", "Odebrat"), ip, "danger"),
+      ),
+    )
     .join("");
-  text("toggle", s.paused || !s.active ? "Enable" : "Pause");
+  text("toggle", s.paused || !s.active ? t("Enable", "Zapnout") : t("Pause", "Pozastavit"));
   $("toggle").disabled = !s.pad || !s.console;
   document.querySelector('[data-do="restart"]').disabled = !s.active;
   text(
     "guide",
     s.paused
-      ? "Connections will stay paused after a reboot."
+      ? t(
+          "Connections will stay paused after a reboot.",
+          "Připojení zůstanou pozastavená i po restartu.",
+        )
       : !s.pad || !s.console
-        ? "Select a controller and pair a console to get started."
-        : "Wake the console, then press PS. Hold the mute button for two seconds to disconnect.",
+        ? t(
+            "Select a controller and pair a console to get started.",
+            "Nejdřív vyber ovladač a spáruj konzoli.",
+          )
+        : t(
+            "Wake the console, then press PS. Hold the Relay button (mute by default) for two seconds to disconnect.",
+            "Probuď konzoli a stiskni PS. Pro odpojení podrž dvě sekundy tlačítko Relay, ve výchozím nastavení tlačítko mikrofonu.",
+          ),
   );
 }
 function fill(values) {
@@ -175,43 +228,57 @@ function refreshForm() {
 }
 function render(s) {
   state = s;
+  layout.update(s);
+  if (typeof padPreview !== "undefined") padPreview.update(s);
   $("error").hidden = true;
   $("host").classList.add("on");
-  tag("padStatus", s.padUp, s.padUp ? "Connected" : s.pad ? "Disconnected" : "Unpaired");
+  tag(
+    "padStatus",
+    s.padUp,
+    s.padUp
+      ? t("Connected", "Připojeno")
+      : s.pad
+        ? t("Disconnected", "Odpojeno")
+        : t("Unpaired", "Nespárováno"),
+  );
   tag(
     "consoleStatus",
     s.consoleUp,
-    s.consoleUp ? "Connected" : s.console ? "Disconnected" : "Unpaired",
+    s.consoleUp
+      ? t("Connected", "Připojeno")
+      : s.console
+        ? t("Disconnected", "Odpojeno")
+        : t("Unpaired", "Nespárováno"),
   );
-  text("consoleHint", s.console ? "Pro Controller" : "Pair console");
+  text("consoleHint", s.console ? "Pro Controller" : t("Pair console", "Spárovat konzoli"));
   text(
     "radio",
     s.padUp
       ? "Bluetooth Classic"
       : s.paused
-        ? "Paused"
+        ? t("Paused", "Pozastaveno")
         : s.pad && s.active
-          ? "Press PS"
+          ? t("Press PS", "Stiskni PS")
           : "Bluetooth",
   );
   const status = s.paused
-    ? "Paused"
+    ? t("Paused", "Pozastaveno")
     : !s.active
       ? s.pad && s.console
-        ? "Stopped"
-        : "Pairing required"
+        ? t("Stopped", "Zastaveno")
+        : t("Pairing required", "Čeká na spárování")
       : s.padUp && s.consoleUp
-        ? "Connected"
+        ? t("Connected", "Připojeno")
         : s.padUp
-          ? "Waiting for console"
-          : "Standby";
+          ? t("Waiting for console", "Čekám na konzoli")
+          : t("Standby", "Pohotovost");
   text("state", status);
   text("service", status);
   const b = s.battery;
   $("battery").innerHTML =
     b === null
       ? ""
-      : (s.charging ? "Charging · " : "") +
+      : (s.charging ? t("Charging · ", "Nabíjení · ") : "") +
         b +
         ' % <span class="cell ' +
         (b <= 20 ? "low" : "") +
@@ -220,11 +287,16 @@ function render(s) {
   graph(s.gaps);
   text("rumble", s.settings.DS_RUMBLE + " %");
   text("trigger", profiles[s.profile ?? s.settings.DS_TRIGGER_MODE]);
-  text("motion", s.settings.DS_MOTION ? "On" : "Off");
+  text("motion", s.settings.DS_MOTION ? t("On", "Zapnuto") : t("Off", "Vypnuto"));
   relayControls.render(s);
   livePanel.render(s);
   devices(s);
-  if (!dirty && !livePanel.pending && (document.activeElement?.form !== form || document.activeElement.name === "DS_RUMBLE")) fill(s.settings);
+  if (
+    !dirty &&
+    !livePanel.pending &&
+    (document.activeElement?.form !== form || document.activeElement.name === "DS_RUMBLE")
+  )
+    fill(s.settings);
   job(s.job);
 }
 function dialog(title, description, buttons = "", busy = false) {
@@ -234,52 +306,99 @@ function dialog(title, description, buttons = "", busy = false) {
     "</h2><p>" +
     esc(description) +
     '</p><div class="choices"></div><div class="actions">' +
-    (busy ? "" : button("close", buttons ? "Cancel" : "Close")) +
+    (busy ? "" : button("close", buttons ? t("Cancel", "Zrušit") : t("Close", "Zavřít"))) +
     buttons +
     "</div>";
   if (!modal.open) modal.showModal();
 }
 const actions = {
   scan: [
-    "Add a DualSense",
-    "Turn the controller off. Hold Create and PS until the light flashes blue rapidly, then start scanning.",
-    "Scan",
+    t("Add a DualSense", "Přidat DualSense"),
+    t(
+      "Turn the controller off. Hold Create and PS until the light flashes blue rapidly, then start scanning.",
+      "Vypni ovladač. Podrž Create a PS, dokud nezačne rychle modře blikat. Pak spusť hledání.",
+    ),
+    t("Scan", "Začít hledat"),
   ],
   console: [
-    "Pair a Switch 2",
-    "Open Controllers → Change Grip/Order. The Pi will be visible to nearby Bluetooth devices for up to 90 seconds. Pairing selects the new console.",
-    "Start pairing",
+    t("Pair a Switch 2", "Spárovat Switch 2"),
+    t(
+      "Open Controllers → Change Grip/Order. The Pi will be visible to nearby Bluetooth devices for up to 90 seconds. Pairing selects the new console.",
+      "Na Switchi otevři Controllers → Change Grip/Order. Raspberry Pi bude přes Bluetooth viditelné až 90 sekund. Po potvrzení se vybere nová konzole.",
+    ),
+    t("Start pairing", "Spustit párování"),
   ],
-  select: ["Select controller", "Press PS on the selected controller after switching.", "Select"],
+  select: [
+    t("Select controller", "Vybrat ovladač"),
+    t(
+      "Press PS on the selected controller after switching.",
+      "Po přepnutí stiskni PS na vybraném ovladači.",
+    ),
+    t("Select", "Vybrat"),
+  ],
   selectConsole: [
-    "Select console",
-    "Wake the selected console and press PS after switching.",
-    "Select",
+    t("Select console", "Vybrat konzoli"),
+    t(
+      "Wake the selected console and press PS after switching.",
+      "Probuď vybranou konzoli a po přepnutí stiskni PS.",
+    ),
+    t("Select", "Vybrat"),
   ],
   forgetPad: [
-    "Forget DualSense",
-    "This removes the bond on the Pi. Pair again to use this controller.",
-    "Forget",
+    t("Forget DualSense", "Odpárovat DualSense"),
+    t(
+      "This removes the bond on the Pi. Pair again to use this controller.",
+      "Pi odstraní uložené párování. Před dalším použitím budeš muset ovladač znovu spárovat.",
+    ),
+    t("Forget", "Odpárovat"),
   ],
   forgetConsole: [
-    "Forget Switch 2",
-    "This deletes the console key on the Pi. The Switch may remember the controller.",
-    "Forget",
+    t("Forget Switch 2", "Odpárovat Switch 2"),
+    t(
+      "This deletes the console key on the Pi. The Switch may remember the controller.",
+      "Pi smaže párovací klíč konzole. Switch si může ovladač dál pamatovat.",
+    ),
+    t("Forget", "Odpárovat"),
   ],
   pause: [
-    "Pause connections",
-    "The bridge will stop listening. Resume it here. Bluetooth stays in controller mode.",
-    "Pause",
+    t("Pause connections", "Pozastavit připojení"),
+    t(
+      "The bridge will stop listening. Resume it here. Bluetooth stays in controller mode.",
+      "Most přestane přijímat spojení. Tady ho zase zapneš. Bluetooth zůstane v režimu ovladače.",
+    ),
+    t("Pause", "Pozastavit"),
   ],
-  resume: ["Enable connections", "Press PS after enabling the bridge.", "Enable"],
-  restart: ["Reconnect", "The bridge will restart. Press PS afterwards.", "Restart"],
-  save: ["Save settings", "Changes take effect when the controller reconnects.", "Save"],
+  resume: [
+    t("Enable connections", "Povolit připojení"),
+    t("Press PS after enabling the bridge.", "Po zapnutí mostu stiskni PS."),
+    t("Enable", "Zapnout"),
+  ],
+  restart: [
+    t("Reconnect", "Znovu připojit"),
+    t("The bridge will restart. Press PS afterwards.", "Most se restartuje. Potom stiskni PS."),
+    t("Restart", "Restartovat"),
+  ],
+  save: [
+    t("Save settings", "Uložit nastavení"),
+    t(
+      "Changes take effect when the controller reconnects.",
+      "Změny se projeví po opětovném připojení ovladače.",
+    ),
+    t("Save", "Uložit"),
+  ],
   allow: [
-    "Allow access",
-    "This Tailscale device will be able to control the bridge and forget devices.",
-    "Allow",
+    t("Allow access", "Povolit přístup"),
+    t(
+      "This Tailscale device will be able to control the bridge and forget devices.",
+      "Z tohoto zařízení v Tailscale půjde ovládat most i rušit párování.",
+    ),
+    t("Allow", "Povolit"),
   ],
-  deny: ["Revoke access", "This device will lose access to the panel.", "Remove"],
+  deny: [
+    t("Revoke access", "Odebrat přístup"),
+    t("This device will lose access to the panel.", "Tohle zařízení ztratí přístup k panelu."),
+    t("Remove", "Odebrat"),
+  ],
 };
 let pending;
 function confirmAction(action, value) {
@@ -292,7 +411,7 @@ function confirmAction(action, value) {
     pending[access ? "ip" : "mac"] = value;
   }
   if (!access && (state.padUp || state.consoleUp))
-    desc += "\n\nThis interrupts the current connection.";
+    desc += t("\n\nThis interrupts the current connection.", "\n\nAktuální spojení se přeruší.");
   dialog(
     title,
     desc,
@@ -305,7 +424,8 @@ function job(current) {
       const canceled = submitted === "cancel";
       submitted = jobView = "";
       modal.close();
-      if (current.error) dialog("Could not finish", current.error);
+      if (current.error)
+        dialog(t("Could not finish", "Akci se nepodařilo dokončit"), locale.error(current.error));
       else {
         if (current.action === "save") {
           dirty = false;
@@ -313,12 +433,12 @@ function job(current) {
         }
         toast(
           canceled
-            ? "Pairing cancelled."
+            ? t("Pairing cancelled.", "Párování zrušeno.")
             : state.paused
-              ? "Connections paused."
+              ? t("Connections paused.", "Připojení pozastavena.")
               : state.active
-                ? "Done. Press PS to connect."
-                : "Done.",
+                ? t("Done. Press PS to connect.", "Hotovo. Pro připojení stiskni PS.")
+                : t("Done.", "Hotovo."),
         );
       }
     }
@@ -327,35 +447,48 @@ function job(current) {
   const key = JSON.stringify(current);
   if (jobView === key) return;
   jobView = key;
-  const cancel = button("cancel", "Cancel pairing");
+  const cancel = button("cancel", t("Cancel pairing", "Zrušit párování"));
   if (current.step === "choose") {
     dialog(
-      "Scanning for DualSense",
-      "Hold Create and PS until the light flashes rapidly. Pick your controller below.",
+      t("Scanning for DualSense", "Hledám DualSense"),
+      t(
+        "Hold Create and PS until the light flashes rapidly. Pick your controller below.",
+        "Podrž Create a PS, dokud světlo nezačne rychle blikat. Pak vyber svůj ovladač.",
+      ),
       cancel,
       true,
     );
     modal.querySelector(".choices").innerHTML = current.found
-      .map((mac) => device("DualSense", mac, button("choose", "Pair", mac, "primary")))
+      .map((mac) =>
+        device("DualSense", mac, button("choose", t("Pair", "Spárovat"), mac, "primary")),
+      )
       .join("");
   } else if (current.step === "wait") {
     dialog(
-      "Waiting for Switch 2",
-      "Keep Controllers → Change Grip/Order open. Verify the console address when prompted.",
+      t("Waiting for Switch 2", "Čekám na Switch 2"),
+      t(
+        "Keep Controllers → Change Grip/Order open. Verify the console address when prompted.",
+        "Nech otevřenou nabídku Controllers → Change Grip/Order. Až se konzole ozve, zkontroluj její adresu.",
+      ),
       cancel,
       true,
     );
   } else if (current.step === "confirm") {
     dialog(
-      "Is this your console?",
-      "Confirm only if Pro Controller appears on your Switch.\n\n" + current.peer,
-      cancel + button("choose", "Confirm", current.peer, "primary"),
+      t("Is this your console?", "Je to tvoje konzole?"),
+      t(
+        "Confirm only if Pro Controller appears on your Switch.\n\n",
+        "Potvrď, jen pokud se na tvém Switchi objevil Pro Controller.\n\n",
+      ) + current.peer,
+      cancel + button("choose", t("Confirm", "Potvrdit"), current.peer, "primary"),
       true,
     );
   } else
     dialog(
-      "Please wait…",
-      current.step === "pair" ? "Pairing controller." : "Preparing Bluetooth on the Pi.",
+      t("Please wait…", "Chvilku strpení…"),
+      current.step === "pair"
+        ? t("Pairing controller.", "Páruji ovladač.")
+        : t("Preparing Bluetooth on the Pi.", "Připravuji Bluetooth na Raspberry Pi."),
       "",
       true,
     );
@@ -367,27 +500,35 @@ async function request(req) {
     body: JSON.stringify(req),
     signal: AbortSignal.timeout(10000),
   });
-  if (res.status === 403) throw Error("Access denied. Check your Tailscale address.");
+  if (res.status === 403)
+    throw Error(
+      t(
+        "Access denied. Check your Tailscale address.",
+        "Přístup zamítnut. Zkontroluj svou adresu v Tailscale.",
+      ),
+    );
   const data = await res.json();
-  if (!res.ok || data.error) throw Error(data.error || "Pi unavailable.");
+  if (!res.ok || data.error)
+    throw Error(locale.error(data.error) || t("Pi unavailable.", "Pi není dostupné."));
   return data;
 }
 async function poll() {
   if (saving || polling || document.hidden) return;
   polling = true;
   try {
-    const revision = livePanel.revision;
+    const version = layout.version,
+      revision = livePanel.revision;
     const data = await request({ action: "status" });
-    if (!saving && revision === livePanel.revision) render(data);
+    if (!saving && version === layout.version && revision === livePanel.revision) render(data);
   } catch (e) {
     $("host").classList.remove("on");
     $("error").hidden = false;
-    text("error", e.message + " Reconnecting…");
+    text("error", e.message + t(" Reconnecting…", " Obnovuji spojení…"));
     if (state) {
       tag("live", false, "Offline");
       tag("padStatus", false, "Offline");
       tag("consoleStatus", false, "Offline");
-      text("state", "Pi unavailable");
+      text("state", t("Pi unavailable", "Pi není dostupné"));
     }
   } finally {
     polling = false;
@@ -401,15 +542,20 @@ async function perform(req) {
     if (["allow", "deny"].includes(req.action)) {
       modal.close();
       $("ip").value = "";
-      toast("Access updated.");
+      toast(t("Access updated.", "Přístup upraven."));
     } else {
       submitted = req.action;
       if (req.action !== "choose" && req.action !== "cancel")
-        dialog("Please wait…", "Waiting for the Pi.", "", true);
+        dialog(
+          t("Please wait…", "Chvilku strpení…"),
+          t("Waiting for the Pi.", "Čekám na Raspberry Pi."),
+          "",
+          true,
+        );
     }
   } catch (e) {
     jobView = submitted = "";
-    dialog("Operation failed", e.message);
+    dialog(t("Operation failed", "Akce se nepovedla"), e.message);
   } finally {
     saving = false;
     poll();
@@ -427,15 +573,22 @@ document.addEventListener("click", (e) => {
   if (action === "close") return modal.close();
   if (action === "explain")
     return dialog(
-      "Input interval",
-      "Mean time between DualSense reports at the Pi over the last second. Each point covers about 250 ms. The plot displays up to 20 seconds.\n\nGame, console and display latency are outside this measurement.",
+      t("Input interval", "Interval vstupů"),
+      t(
+        "Mean time between DualSense reports at the Pi over the last second. Each point covers about 250 ms. The plot displays up to 20 seconds.\n\nGame, console and display latency are outside this measurement.",
+        "Průměrná doba mezi zprávami z DualSense na Pi za poslední sekundu. Každý bod pokrývá asi 250 ms, graf zobrazuje až 20 sekund.\n\nMěření nezahrnuje odezvu hry, konzole ani obrazovky.",
+      ),
     );
   if (action === "help")
     return dialog(
-      "How to play",
-      "1. Wake the Switch 2 and press PS on the selected DualSense.\n\n2. Tap mute to cycle profiles. Blue means off, green adds resistance, cyan reacts to rumble and purple adds a click.\n\n3. Hold mute for two seconds to disconnect. Press PS to reconnect. You can close the panel.",
+      t("How to play", "Jak hrát"),
+      t(
+        "1. Wake the Switch 2 and press PS on the selected DualSense.\n\n2. Tap the Relay button (mute by default) to cycle profiles. Blue means off, green adds resistance, cyan reacts to rumble and purple adds a click.\n\n3. Hold the Relay button for two seconds to disconnect. Press PS to reconnect. You can close the panel.",
+        "1. Probuď Switch 2 a stiskni PS na vybraném ovladači.\n\n2. Tlačítkem Relay (výchozí je mikrofon) přepínáš profily. Modrá vypne odpor, zelená zapne stálý odpor, tyrkysová reaguje na vibrace a fialová přidá cvaknutí.\n\n3. Podržením Relay na dvě sekundy se odpojíš. Stiskem PS se znovu připojíš. Panel můžeš zavřít.",
+      ),
     );
-  if (!state || !$("error").hidden) return toast("Wait for the Pi to connect.");
+  if (!state || !$("error").hidden)
+    return toast(t("Wait for the Pi to connect.", "Počkej na spojení s Raspberry Pi."));
   if (action === "defaults") {
     dirty = true;
     return fill(defaults);
@@ -445,7 +598,12 @@ document.addEventListener("click", (e) => {
   if (action === "power") {
     if (!state.pad || !state.console) {
       location.hash = "devices";
-      return toast("Select a controller and pair a console first.");
+      return toast(
+        t(
+          "Select a controller and pair a console first.",
+          "Nejdřív vyber ovladač a spáruj konzoli.",
+        ),
+      );
     }
     action = state.paused || !state.active ? "resume" : "pause";
   }
@@ -465,9 +623,9 @@ form.onsubmit = (e) => {
     values[name] = Number(el.type === "checkbox" ? el.checked : el.value);
   }
   if (livePanel.pending) return;
-  if (Object.keys(values).every((key)=>values[key]===state.settings[key])) {
+  if (Object.keys(values).every((key) => values[key] === state.settings[key])) {
     dirty = false;
-    return toast("All changes are saved.");
+    return toast(t("All changes are saved.", "Všechny změny jsou uložené."));
   }
   confirmAction("save", values);
 };
@@ -475,6 +633,16 @@ $("allow").onsubmit = (e) => {
   e.preventDefault();
   confirmAction("allow", $("ip").value.trim());
 };
+document.querySelector(".languages").addEventListener("click", (event) => {
+  const button = event.target.closest("button");
+  if (!button || button.lang === locale.lang) return;
+  if (saving || livePanel.pending || layout.pending || dirty || layout.editing) {
+    return toast(
+      t("Finish editing before changing language.", "Před změnou jazyka dokonči úpravy."),
+    );
+  }
+  locale.change(button.lang);
+});
 setInterval(poll, 1200);
 document.addEventListener("visibilitychange", poll);
 poll();
