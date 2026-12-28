@@ -34,12 +34,13 @@ def handoff(request, worker, *args):
     return True
 
 
-def relay(client, rpc, allowed, slot="pi"):
+def relay(client, rpc, allowed, slot="pi", preview=False):
     with socket.socket(socket.AF_UNIX) as upstream:
         upstream.settimeout(2)
         upstream.connect(rpc)
         upstream.sendall(
-            json.dumps({"action": "inputs", "slot": slot}).encode() + b"\n"
+            json.dumps({"action": "inputs", "slot": slot, "preview": preview}).encode()
+            + b"\n"
         )
         client.sendall(
             b"HTTP/1.0 200 OK\r\nContent-Type: text/event-stream\r\n"
@@ -71,13 +72,23 @@ def touch_zone(packet):
 
 
 class Inputs:
-    def __init__(self):
+    def __init__(self, preview=False):
+        self.preview = preview
+        self.options = None
+        self.encoder = None
         self.condition = threading.Condition()
         self.viewers = 0
         self.reset()
 
+    def configure(self, options):
+        with self.condition:
+            if self.options != options:
+                self.options = options
+                self.reset()
+
     def reset(self):
         with self.condition:
+            self.encoder = None
             self.value = None
             self.zone = None
             self.stamp = 0
@@ -103,6 +114,19 @@ class Inputs:
                 packet[21] & 7,
                 self.zone or 0,
             )
+            if self.preview:
+                from pro2 import Encoder
+
+                if not self.options:
+                    return
+                try:
+                    if not self.encoder:
+                        self.encoder = Encoder(*self.options)
+                    native = self.encoder.frame(packet[9:])
+                except (ValueError, OSError, AttributeError):
+                    self.reset()
+                    return
+                value += tuple(native)
             self.stamp = time.monotonic()
             if self.value != value:
                 self.value = value
@@ -130,7 +154,7 @@ class Inputs:
                         # Forward button edges immediately. Coalesce only stick
                         # and trigger motion, and keep a quiet connection alive.
                         wait = 0.16 if value == previous else 1 / 60
-                        if value[6:] == previous[6:] and now - sent < wait:
+                        if value[6:13] == previous[6:13] and now - sent < wait:
                             self.condition.wait(wait - (now - sent))
                             continue
                 client.sendall(b"data: " + json.dumps(value).encode("ascii") + b"\n\n")

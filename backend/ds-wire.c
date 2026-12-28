@@ -88,7 +88,9 @@ static const uint8_t masks[14][3] = {
     [DS_X]={128,0,0}, [DS_Y]={16,0,0}, [DS_HOME]={0,0,1}
 };
 
-void ds_controls(DsControls *ctl, DsInput *input) {
+/* The last three destinations are available only in the Pro 2 encoder.
+ * Classic parsing and the stored DS_MAP vocabulary stay unchanged. */
+uint8_t ds_route(DsControls *ctl, DsInput *input) {
     if (!input->extended) {
         ctl->clicked = false;
         ctl->pressed = 0;
@@ -110,7 +112,7 @@ void ds_controls(DsControls *ctl, DsInput *input) {
         15,16,17,18,ctl->left,ctl->right,20,21,22,23,24,25,26,27}};
     const uint8_t *to = ctl->mapped ? ctl->map.to : defaults.to;
     const uint8_t *b = input->buttons;
-    unsigned level[DS_SHORTCUTS] = {0};
+    unsigned level[DS_SHORTCUTS + 3] = {0};
     static const uint8_t directions[] = {1,3,2,6,4,12,8,9};
     unsigned hat = b[0] & 15;
     if (hat < 8) {
@@ -152,6 +154,13 @@ void ds_controls(DsControls *ctl, DsInput *input) {
         int v = 128 + (int)l[pos] - (int)l[neg];
         input->sticks[i] = v > 255 ? 255 : v;
     }
+    return (level[DS_SHORTCUTS] >= 64 ? 16 : 0) |
+           (level[DS_SHORTCUTS + 1] >= 64 ? 8 : 0) |
+           (level[DS_SHORTCUTS + 2] >= 64 ? 4 : 0);
+}
+
+void ds_controls(DsControls *ctl, DsInput *input) {
+    (void)ds_route(ctl, input);
 }
 
 void ds_record(DsMotion *h, const DsInput *input, int64_t now) {

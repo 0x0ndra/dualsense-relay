@@ -34,6 +34,7 @@ typedef struct {
     uint8_t pressed;
 } DsControls;
 
+uint8_t ds_route(DsControls *controls, DsInput *input);
 void ds_controls(DsControls *controls, DsInput *input);
 
 typedef struct {

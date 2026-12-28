@@ -11,6 +11,7 @@ import threading
 import time
 from contextlib import suppress
 
+import pro2
 from meter import Meter, button_delays
 from padstream import handoff
 from pairing import ConsoleSession, candidates, close_window
@@ -470,6 +471,13 @@ def dispatch(req, jobs, radios):
             for key, r in radios.items()
         }
         result["slot"] = radio.slot
+        if pro2.LIBRARY.is_file():
+            layout = pro2.mapping(radio)
+            settings = result["settings"]
+            jobs.meter.preview.configure(
+                (layout, settings["DS_DEADZONE"], settings["DS_TRIGGER_POINT"])
+            )
+            result["pro2"] = {"mapping": layout, "mode": "preview"}
         return result
     if not jobs.busy() and (busy() or not radio.hci):
         raise ValueError()
@@ -495,6 +503,16 @@ def dispatch(req, jobs, radios):
         else:
             raise ValueError()
         return {"ok": True}
+    if action in ("pro2Map", "pro2Sample"):
+        if not pro2.LIBRARY.is_file():
+            raise ValueError()
+        if action == "pro2Map":
+            return pro2.save(radio, req)
+        cfg = radio.config()
+        encoder = pro2.Encoder(
+            req["mapping"], int(cfg["DS_DEADZONE"]), int(cfg.get("DS_TRIGGER_POINT", 0))
+        )
+        return {"input": encoder.example(req["source"])}
     if action == "remap":
         layout = checked_map(req.get("mapping"))
         current = mapping(radio.config())
@@ -541,8 +559,12 @@ class Handler(socketserver.StreamRequestHandler):
             if not isinstance(req, dict) or type(req.get("action")) is not str:
                 raise ValueError()
             jobs, radios = session(req.pop("slot", "pi"))
-            if req == {"action": "inputs"}:
-                handoff(self.request, jobs.meter.inputs.stream)
+            if req["action"] == "inputs":
+                preview = req.pop("preview", False)
+                if type(preview) is not bool or len(req) != 1:
+                    raise ValueError()
+                feed = jobs.meter.preview if preview else jobs.meter.inputs
+                handoff(self.request, feed.stream)
                 return
             reply = dispatch(req, jobs, radios)
         except (ValueError, KeyError, TypeError, RecursionError):

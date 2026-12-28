@@ -45,7 +45,7 @@ const radioPanel = (() => {
           return toast(t("Save or discard changes first.", "Nejdřív ulož nebo zruš změny."));
         const target = new URL(location.href);
         target.searchParams.set("slot", id);
-        if (!radio.paired && !radio.paused) target.hash = "devices";
+        if (!pro2.enabled && !radio.paired && !radio.paused) target.hash = "devices";
         location.assign(target);
       };
       row.append(button);

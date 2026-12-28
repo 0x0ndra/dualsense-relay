@@ -1,0 +1,125 @@
+.models,
+.model-tabs,
+.pro2-test,
+.probe {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.models[hidden] {
+  display: none;
+}
+.models,
+.pro2-test {
+  justify-content: space-between;
+  margin-bottom: 20px;
+  flex-wrap: wrap;
+}
+.models span,
+.pro2-test small {
+  color: var(--muted);
+  font-size: 13px;
+}
+.model-tabs {
+  background: #08090c;
+  border: 1px solid var(--line);
+  padding: 4px;
+  border-radius: 14px;
+  gap: 2px;
+}
+.model-tabs a {
+  font-size: 13px;
+  color: var(--muted);
+  padding: 8px 14px;
+  border-radius: 10px;
+}
+.model-tabs a[aria-current="true"] {
+  color: white;
+  background: #2a2c31;
+}
+.model-tabs small {
+  color: var(--ice);
+  font-size: 11px;
+}
+.pro2 .map-stage {
+  border-color: #83d9ff55;
+}
+.pro2-test {
+  padding: 16px 21px;
+  margin: 12px 0 0;
+  background: #161d22;
+  border-radius: 16px;
+  border: 1px solid #83d9ff33;
+}
+.pro2-test > div:first-child {
+  flex: 1 1 260px;
+}
+.pro2-test small {
+  display: block;
+  margin-top: 4px;
+  max-width: 470px;
+}
+.pro2-test output {
+  font-weight: 750;
+  color: var(--ice);
+  min-width: 158px;
+}
+.pro2-test select {
+  min-width: 0;
+  max-width: 205px;
+  font-size: 13px;
+}
+.probe button {
+  background: var(--ice);
+  border: none;
+  color: #10232c;
+}
+.pro2 .map-hit.pro2-key b {
+  color: white;
+  border: 1px solid #8e989e;
+  background: linear-gradient(#42454a, #17181d);
+  box-shadow:
+    inset 0 1px #ffffff47,
+    0 3px 4px #000b;
+}
+.pro2 .map-hit.pro2-key:not([data-key="c"]) {
+  width: 12cqw;
+  height: 7cqw;
+  border-radius: 14px;
+}
+.pro2 .map-hit.pro2-key:is([aria-pressed="true"], .input-down) b,
+.pro2 .map-hit.sample-lit b {
+  background: var(--lime);
+  color: #101113;
+  box-shadow: 0 0 12px #bef76466;
+}
+.pro2 .layout-grid button:is([value="28"], [value="29"], [value="30"]):not([aria-pressed="true"]) {
+  color: var(--ice);
+  border-color: #83d9ff55;
+}
+@media (max-width: 600px) {
+  .model-tabs,
+  .probe {
+    width: 100%;
+  }
+  .probe select {
+    flex: 1;
+    padding-inline: 8px;
+  }
+  .model-tabs a {
+    flex: 1 0 auto;
+    justify-content: center;
+    padding-inline: 4px;
+    gap: 5px;
+    font-size: 12px;
+  }
+  .pro2-test {
+    padding: 14px;
+  }
+  .pro2-test output {
+    width: 100%;
+  }
+  .probe {
+    gap: 6px;
+  }
+}

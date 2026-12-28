@@ -130,9 +130,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     raise ValueError()
                 if req["action"] == "inputs":
                     slot = req.get("slot", "pi")
+                    preview = req.get("preview", False)
+                    if type(preview) is not bool:
+                        raise ValueError()
                     if slot not in ("pi", "usb1", "usb2") or req.keys() - {
                         "action",
                         "slot",
+                        "preview",
                     }:
                         raise ValueError()
                     if not handoff(
@@ -141,6 +145,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         RPC,
                         lambda: peer == ADMIN or peer in clients(),
                         slot,
+                        preview,
                     ):
                         return self.reply(503, {})
                     return

@@ -1,5 +1,6 @@
 // The numeric order is shared with ds-wire.c. A source resolves exactly once.
 const layout = (() => {
+  const testing = typeof pro2 !== "undefined" && pro2.enabled;
   const cs = document.documentElement.lang === "cs";
   const t = (en, cz) => (cs ? cz : en);
   const arrows = ["↑", "→", "↓", "←"];
@@ -24,6 +25,7 @@ const layout = (() => {
     ...arrows,
     "Relay",
     ...axes,
+    ...(testing ? ["C","GL","GR"] : []),
   ];
   const keys = [
     "touch",
@@ -74,7 +76,12 @@ const layout = (() => {
     0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 19, 15, 16, 17, 18, 1, 2, 20, 21, 22, 23, 24, 25, 26,
     27,
   ];
-  const destination = (n) => (n === 14 || n === 19 ? null : n >= 24 ? "rs" : n >= 20 ? "ls" : keys[n]);
+  if (testing) {
+    defaults[0] = 28;
+    defaults[19] = 29;
+    defaults[20] = 30;
+  }
+  const destination = (n) => n >= 28 ? pro2.extra[n - 28] : (n === 14 || n === 19 ? null : n >= 24 ? "rs" : n >= 20 ? "ls" : keys[n]);
   const order = [
     9, 10, 11, 12, 5, 6, 7, 8, 15, 16, 17, 18, 1, 2, 3, 4, 13, 19, 0, 20, 14, 21, 22, 23, 24, 25, 26, 27,
     28,
@@ -124,7 +131,7 @@ const layout = (() => {
       gesture.textContent =
         local < 0 ? t("Relay shortcut disabled", "Zkratka Relay je vypnutá") : "Relay · " + src[local];
     const touch = document.querySelectorAll(".pad-surface strong");
-    [19, 0, 20].forEach((id, i) => {
+    if (!testing) [19, 0, 20].forEach((id, i) => {
       if (touch[i]) touch[i].textContent = names[active[id]];
     });
     open.disabled = !ready;
@@ -165,11 +172,11 @@ const layout = (() => {
             )
           : target === 14
             ? t("This input will do nothing.", "Tenhle vstup nebude mít žádnou funkci.")
-            : source >= 21 && target < 20
+            : source >= 21 && (target < 20 || target >= 28)
               ? t("The button activates at half travel.", "Tlačítko sepne při polovičním vychýlení.")
-              : target >= 20 && source < 21
+              : target >= 20 && target < 28 && source < 21
                 ? t("A press moves the stick all the way.", "Stisk vychýlí páčku až na doraz.")
-                : t(
+                : testing ? t("Saved separately for local tests.", "Ukládá se zvlášť pro místní testy.") : t(
                     "Select either drawing or use the controls here. Save to apply in game.",
                     "Vybírej na obrázcích nebo tady. Ve hře se změny projeví po uložení.",
                   );
@@ -229,7 +236,7 @@ const layout = (() => {
     const groups = [
       [t("Buttons", "Tlačítka"), [9, 10, 11, 12, 5, 6, 7, 8]],
       ["D-pad", [15, 16, 17, 18]],
-      [t("System", "Systém"), [3, 4, 13, 0, 1, 2, 19, 14]],
+      [t("System", "Systém"), [3, 4, 13, 0, 1, 2, 19, 14, ...(testing ? [28, 29, 30] : [])]],
       [t("Sticks", "Páčky"), [20, 21, 22, 23, 24, 25, 26, 27]],
     ];
     editor.innerHTML = `
@@ -294,11 +301,12 @@ const layout = (() => {
       editor.inert = true;
       refresh();
       try {
-        const r = await request({ action: "remap", mapping: draft, base });
+        const r = await request({ action: testing ? "pro2Map" : "remap", mapping: draft, base });
         if (!eq(r.mapping, draft)) throw Error(t("Save not confirmed.", "Uložení se nepotvrdilo."));
         version++;
         active = r.mapping;
-        state.mapping = active;
+        if (testing) state.pro2.mapping = active;
+        else state.mapping = active;
         close();
         toast(t("Layout saved", "Rozložení uloženo"));
       } catch (e) {
@@ -332,9 +340,10 @@ const layout = (() => {
   }
   function update(s) {
     if (pending) return;
+    if (testing) s = { ...s, mapping: s.pro2?.mapping };
     ready = Array.isArray(s.mapping) && s.mapping.length === 29;
     active = ready ? s.mapping : defaults.slice();
-    if (!ready) {
+    if (!ready && !testing) {
       active[19] = s.settings.DS_PAD_LEFT ?? 1;
       active[20] = s.settings.DS_PAD_RIGHT ?? 2;
     }
@@ -342,7 +351,7 @@ const layout = (() => {
   }
   function translate(down, v) {
     const map = current(),
-      levels = Array(28).fill(0),
+      levels = Array(testing ? 31 : 28).fill(0),
       pressed = new Set(down);
     for (const key of down) {
       const index = keys.indexOf(key);
@@ -367,6 +376,7 @@ const layout = (() => {
       if (i >= 15 && levels[15 + ((i - 15 + 2) % 4)] >= 64) continue;
       buttons.add(keys[i]);
     }
+    if (testing) pro2.extra.forEach((name,i) => { if (levels[28+i] >= 64) buttons.add(name); });
     const sticks = [...v];
     for (let i = 0; i < 4; i++) {
       const start = 20 + 4 * Math.floor(i / 2);

@@ -283,7 +283,9 @@ const padPreview = (() => {
         else sources.delete(key);
       }
     }
-    const { buttons: translated, sticks } = layout.translate(sources, v);
+    const local = layout.translate(sources, v);
+    const { buttons: translated, sticks } = pro2.enabled && !layout.editing
+      ? pro2.live(v.slice(10)) : local;
     // Keep very short taps visible for a few display frames, without delaying presses.
     const now = performance.now();
     let next = Infinity;
@@ -327,6 +329,7 @@ const padPreview = (() => {
     ds(null, null, false);
     pro(null, null, false);
     focusMap(null);
+    if (pro2.enabled && fresh) pro2.reset();
     map.classList.remove("monitoring");
     fresh = false;
     badge();
@@ -351,7 +354,7 @@ const padPreview = (() => {
       const response = await fetch("/api", {
         method: "POST",
         headers: { "X-Relay": "1", "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "inputs", slot: radioPanel.slot }),
+        body: JSON.stringify({ action: "inputs", slot: radioPanel.slot, preview: pro2.enabled }),
         signal: ctrl.signal,
         cache: "no-store",
       });
@@ -368,7 +371,7 @@ const padPreview = (() => {
         for (const line of lines) {
           if (!line.startsWith("data: ")) continue;
           const v = JSON.parse(line.slice(6));
-          if (!Array.isArray(v) || v.length !== 10 || !v.every(Number.isInteger)) continue;
+          if (!Array.isArray(v) || v.length !== (pro2.enabled ? 19 : 10) || !v.every(Number.isInteger)) continue;
           arm(650);
           if (!fresh) {
             fresh = true;

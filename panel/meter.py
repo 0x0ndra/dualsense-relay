@@ -32,11 +32,13 @@ class Meter:
         self.power = None
         self.latest = 0
         self.inputs = Inputs()
+        self.preview = Inputs(preview=True)
 
     def snapshot(self, handle):
         now = time.monotonic()
         if handle != self.target or now - self.latest > 4:
             self.inputs.reset()
+            self.preview.reset()
             self.samples.clear()
             self.power = None
         self.target = handle
@@ -81,6 +83,8 @@ class Meter:
                 if power is None or self.target != target:
                     continue
                 self.inputs.publish(packet)
+                if self.preview.viewers:
+                    self.preview.publish(packet)
                 self.power = (time.monotonic(), *power)
                 sec, us = struct.unpack("@ll", meta[2])
                 stamp = sec * 1000000 + us

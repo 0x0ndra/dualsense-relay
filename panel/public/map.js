@@ -201,7 +201,7 @@
   }
   const arrow =
     '<svg class="map-arrow" viewBox="0 0 24 24" aria-hidden="true"><use href="/icons.svg#arrow-right"/></svg>';
-  const labels = ["DualSense", "Switch Pro"];
+  const labels = ["DualSense", pro2.enabled ? "Switch 2 Pro" : "Switch Pro"];
   const heading = t("Button map", "Mapa tlačítek");
   const labelToggle = t("Switch labels on DualSense", "Popisky Switche na DualSense");
   const sideName = (side) => labels[side === "ds" ? 0 : 1];
@@ -224,7 +224,7 @@
     <article class="map-stage" data-side="ds">
       <div class="map-switch">
         <button data-side="ds" aria-pressed="true">DualSense</button>
-        <button data-side="pro" aria-pressed="false">Switch Pro</button>
+        <button data-side="pro" aria-pressed="false">${labels[1]}</button>
       </div>
       ${diagram("ds")}
       <div class="map-pair" role="status" aria-atomic="true"></div>
@@ -264,7 +264,7 @@
     node.setAttribute("aria-label", keyName + " → " + entry.to);
     node.addEventListener("click", () => {
       if (layout.editing) {
-        if (output) layout.bind(layout.keys.indexOf(entry.id));
+        if (output) layout.bind(entry.extra ?? layout.keys.indexOf(entry.id));
         else layout.select(layout.keys.indexOf(entry.id));
         return;
       }
@@ -274,6 +274,7 @@
         shown = null;
         return;
       }
+      if (pro2.enabled && !output) pro2.probe(layout.keys.indexOf(mapped.id));
       chosen = mapped;
       if (!mapped.proKey) selectSide("ds");
       show(mapped);
@@ -296,13 +297,17 @@
     node.addEventListener("blur", () => show(chosen));
     controls.push([node, entry]);
   }
+  const additional = pro2.enabled ? pro2.extra.map((id,i)=>({
+    id, extra:28+i, pro:[[310,254],[112,363],[508,363]][i],
+    target:id.toUpperCase(),from:id.toUpperCase(),to:id.toUpperCase()
+  })) : [];
   for (const side of ["ds", "pro"]) {
     const board = view.querySelector("." + side + " .map-pad");
-    for (const entry of side === "ds" ? [...entries, ...zones] : entries) {
+    for (const entry of side === "ds" ? [...entries, ...zones] : [...entries, ...additional]) {
       if (!entry[side]) continue;
       const [x, y] = entry[side];
       const hit = document.createElement("button");
-      hit.className = "map-hit";
+      hit.className = entry.extra ? "map-hit pro2-key" : "map-hit";
       hit.dataset.side = side;
       if (entry.group === 4) hit.classList.add("direction");
       hit.style.left = (x / 620) * 100 + "%";
@@ -350,7 +355,9 @@
       if (n === 0) entry.tip = t("Take a screenshot.", "Pořídí snímek obrazovky.");
       if (n === 14) entry.tip = t("This control is disabled.", "Tento vstup je vypnutý.");
       if (n === 19) entry.tip = initialTips.get("mute");
-      if (n >= 20) entry.tip = layout.src[n + 1];
+      if (n >= 20 && n < 28) entry.tip = layout.src[n + 1];
+      if (n === 28) entry.tip = t("GameChat button · local test", "Tlačítko GameChat · místní test");
+      if (n === 29 || n === 30) entry.tip = t("Rear button · local test", "Zadní tlačítko · místní test");
       if (entry.group === 5) entry.tip = entry.from;
       for (const [node, key] of controls) {
         if (key !== entry) continue;
@@ -420,6 +427,12 @@
       "</p>";
     stage.classList.toggle("local-key", !entry.proKey);
   }
+  stage.addEventListener("probe-input", ({detail}) => {
+    const entry = all.find((item) => item.id === detail);
+    if (!entry || layout.editing) return;
+    chosen = entry;
+    show(chosen);
+  });
   stage.addEventListener("relay-press", ({ detail }) => {
     if (layout.editing) return;
     const entry = entries.find((e) => e.id === detail) || zones.find((e) => e.id === detail);
@@ -440,5 +453,6 @@
     button.addEventListener("click", () => selectSide(button.dataset.side));
   }
   layout.mount();
+  pro2.mount();
   show(chosen);
 })();

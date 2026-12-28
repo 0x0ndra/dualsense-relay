@@ -53,6 +53,10 @@ async function check(browser, lang, width) {
     profile: null,
     buttonDelays: [],
   };
+  state.pro2 = { mode: "preview", mapping: state.mapping.slice() };
+  state.pro2.mapping[0] = 28;
+  state.pro2.mapping[19] = 29;
+  state.pro2.mapping[20] = 30;
   await page.route("**/*", (route) => {
     const url = new URL(route.request().url());
     if (url.hostname !== "relay.invalid") return route.abort();
@@ -67,6 +71,12 @@ async function check(browser, lang, width) {
     const { action, mac, slot } = route.request().postDataJSON();
     state.slot = slot;
     if (action === "status") return route.fulfill({ json: state });
+    if (action === "pro2Sample")
+      return route.fulfill({ json: { input: [0, 0, 16, 0, 8, 128, 0, 8, 128] } });
+    if (action === "pro2Map") {
+      state.pro2.mapping = route.request().postDataJSON().mapping;
+      return route.fulfill({ json: { mapping: state.pro2.mapping } });
+    }
     actions.push([action, mac]);
     if (action === "scan") state.job = { action, step: "choose", found: ["Other pad"] };
     else if (action === "console") state.job = { action, step: "confirm", peer: "Other console" };
@@ -150,6 +160,35 @@ async function check(browser, lang, width) {
     await click("scan");
     assert.match(await page.locator("#modal").innerText(), /BT500/);
     await click("close");
+    await page.locator('nav a[href="#map"]').click();
+    await page.locator(".model-tabs a").last().click();
+    await page.locator(".pro2-test button:enabled").waitFor();
+    await page.locator(".pro2-test button").click();
+    await page.locator(".pro2-test output").getByText("Test · C").waitFor();
+    assert.equal(await page.locator(".pro2-key").count(), 3);
+    assert.equal(
+      await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
+      true,
+    );
+    if (process.env.RELAY_PREVIEW && [390, 1280].includes(width))
+      await page.screenshot({
+        path: path.join(process.env.RELAY_PREVIEW, next + "-" + width + "-pro2.png"),
+      });
+    const decoded = await page.evaluate(() => {
+      const result = pro2.live([0, 0, 12, 0, 8, 128, 0, 8, 128]);
+      return { buttons: [...result.buttons], sticks: result.sticks };
+    });
+    assert.deepEqual(decoded, { buttons: ["gr", "gl"], sticks: [128, 128, 128, 128] });
+    await page.locator(".layout-bar button").click();
+    await page.locator(".layout-source select").selectOption("10");
+    await page.locator('.layout-grid button[value="30"]').click();
+    await page.locator(".layout-actions .apply").click();
+    await page.locator(".layout-editor").waitFor({ state: "hidden" });
+    assert.equal(state.pro2.mapping[10], 30);
+    assert.equal(state.mapping[10], 10);
+    await page.locator(".model-tabs a").first().click();
+    await page.locator(".layout-bar button:enabled").waitFor();
+    assert.equal(await page.locator(".pro2-key").count(), 0);
     assert.deepEqual(errors, []);
     console.log("OK", lang, width);
   } catch (e) {

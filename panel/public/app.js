@@ -229,6 +229,7 @@ function refreshForm() {
 function render(s) {
   state = s;
   radioPanel.render(s);
+  pro2.render(s);
   layout.update(s);
   if (typeof padPreview !== "undefined") padPreview.update(s);
   $("error").hidden = true;
