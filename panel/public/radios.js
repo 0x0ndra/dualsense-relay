@@ -20,14 +20,18 @@ const radioPanel = (() => {
   row.setAttribute("aria-label", t("Bluetooth adapters", "Bluetooth adaptéry"));
 
   // Monitor selection never changes the pad chosen in Devices or a console slot.
-  let selected = Number(new URL(location.href).searchParams.get("view")) === 2 ? 2 : 0;
-  let latest;
+  const requested = Number(new URL(location.href).searchParams.get("view"));
+  let selectedMac, latest;
   function view(s) {
     latest = s;
     if (!s.players?.length) return s;
-    const player = s.players[selected - 1] ? selected : Math.max(1, s.players.findIndex(p => p.connected) + 1);
-    const { connected, battery, charging, gaps } = s.players[player - 1];
-    return { ...s, player, padUp: connected, battery, charging, gaps };
+    // Keep an explicit choice stable across disconnects and list reordering.
+    let index = selectedMac ? s.players.findIndex(p => s.pads[p.index] === selectedMac) : requested - 1;
+    if (!s.players[index]) index = Math.max(0, s.players.findIndex(p => p.connected));
+    const pad = s.players[index];
+    selectedMac = s.pads[pad.index];
+    const { connected, battery, charging, gaps } = pad;
+    return { ...s, player: index + 1, padProfile: pad, padUp: connected, battery, charging, gaps };
   }
   function showPlayers(s) {
     const label = t("Live controller view", "Živý náhled ovladače");
@@ -42,9 +46,13 @@ const radioPanel = (() => {
         button.dataset.player = index + 1;
         button.innerHTML = icon("gamepad-2") + "<strong>DualSense " + (index + 1) + "</strong><span></span><small></small>";
         button.onclick = () => {
-          selected = index + 1;
+          const mac = latest.pads[latest.players[index].index];
+          if (mac === selectedMac) return;
+          if (layout.pending || layout.editing)
+            return toast(t("Save or discard changes first.", "Nejdřív ulož nebo zruš změny."));
+          selectedMac = mac;
           const url = new URL(location.href);
-          url.searchParams.set("view", selected);
+          url.searchParams.set("view", index + 1);
           history.replaceState(null, "", url);
           document.dispatchEvent(new CustomEvent("pad-view", { detail: latest }));
         };

@@ -106,6 +106,7 @@ gboolean pro2_link_open(const char *adapter, const char *mac, ProState *controll
     if (!pads[0]) return FALSE;
     load_bonds(index, &local, pads, controller, release, log);
     if (!ds_source_configure(pads[0], controller, release, log)) return FALSE;
+    ds_source_profiles(&encoder.controls, pro2_link_map);
     ds_source_share(mac);
     ds_source_set_hooks(ready, closed);
     ds_source_set_input_hook(input);

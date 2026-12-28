@@ -175,6 +175,13 @@
     width: 100%;
     font-size: 14px;
   }
+  .layout-source label span {
+    white-space: nowrap;
+  }
+  .layout-source select {
+    min-width: 0;
+    flex: 1;
+  }
   .layout-actions button,
   .layout-source button {
     padding: 7px 10px;

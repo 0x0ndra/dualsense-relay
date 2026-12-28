@@ -328,6 +328,59 @@ class Radios(unittest.TestCase):
         self.assertNotIn("players", state)
         jobs.other.snapshot.assert_called_with(None)
 
+    def test_native_layout_follows_pad_not_slot(self):
+        self.bond(self.pi, OTHER)
+        native.marker().touch()
+        jobs, registered = admin.session("pi")
+        jobs.meter.snapshot = jobs.other.snapshot = Mock(
+            return_value=dict(gaps=[], battery=None, charging=False)
+        )
+        classic = self.pi.env.read_bytes()
+        shared = admin.pro2.DEFAULT.copy()
+        shared[10] = 30
+        admin.pro2.save(self.pi, {"mapping": shared, "base": admin.pro2.DEFAULT})
+        layout = shared.copy()
+        layout[10] = 29
+        req = dict(action="pro2Map", mapping=layout, base=shared)
+
+        def dispatch(**payload):
+            return admin.dispatch(payload, jobs, registered)
+
+        with (
+            patch.object(admin.pro2, "LIBRARY", self.pi.env),
+            patch.object(native, "active", return_value=True),
+            patch.object(radios.Radio, "links", return_value={DS: 11, OTHER: 12}),
+        ):
+            for mac in (NS, None, "../bridge.env", False):
+                with self.assertRaises(ValueError):
+                    dispatch(**req, mac=mac)
+            with self.assertRaises(ValueError):
+                dispatch(**req)
+            self.assertEqual(dispatch(**req, mac=DS)["mapping"], layout)
+            self.assertIn("error", dispatch(**req, mac=DS))
+            self.assertEqual(self.pi.env.read_bytes(), classic)
+            ack = native.state("usb1").with_name("profile")
+            ack.parent.mkdir()
+            ack.write_bytes(DS.encode() + bytes(layout))
+            status = dispatch(action="status")
+            self.assertEqual(
+                [p["mapping"] for p in status["players"]], [shared, layout]
+            )
+            self.assertEqual([p["applied"] for p in status["players"]], [False, True])
+            self.assertEqual(jobs.meter.preview.options[0], shared)
+            self.assertEqual(jobs.other.preview.options[0], layout)
+            self.pi.update({"GAMEPAD_MAC": DS})
+            self.assertEqual(dispatch(action="status")["players"][0]["mapping"], layout)
+            dispatch(action="pro2Map", base=layout, mapping=admin.pro2.DEFAULT, mac=DS)
+            status = dispatch(action="status")
+            self.assertFalse(status["players"][0]["applied"])
+            self.assertEqual(status["players"][0]["mapping"], admin.pro2.DEFAULT)
+            self.assertEqual(status["players"][1]["mapping"], shared)
+            self.assertEqual(admin.pro2.mapping(self.pi), shared)
+            native.marker().unlink()
+            with self.assertRaises(ValueError):
+                dispatch(**req, mac=DS)
+
     def test_native_route_and_back(self):
         self.bond(self.first, DS)
         active = {self.pi.unit, self.first.unit}

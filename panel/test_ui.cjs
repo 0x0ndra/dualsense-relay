@@ -80,6 +80,14 @@ async function check(browser, lang, width) {
     if (action === "pro2Sample")
       return route.fulfill({ json: { input: [0, 0, 16, 0, 8, 128, 0, 8, 128] } });
     if (action === "pro2Map") {
+      if (state.route === "native") {
+        const pad = state.players.find(p => state.pads[p.index] === mac);
+        assert.ok(pad);
+        assert.deepEqual(pad.mapping, route.request().postDataJSON().base);
+        pad.mapping = route.request().postDataJSON().mapping;
+        pad.applied = true;
+        return route.fulfill({ json: { mapping: pad.mapping } });
+      }
       state.pro2.mapping = route.request().postDataJSON().mapping;
       return route.fulfill({ json: { mapping: state.pro2.mapping } });
     }
@@ -268,6 +276,11 @@ async function check(browser, lang, width) {
         { index: 1, connected: true, charging: false, battery: 60, gaps: [4, 4] },
       ],
     });
+    for (const pad of state.players) {
+      pad.mapping = state.pro2.mapping.slice();
+      pad.applied = true;
+    }
+    state.players[0].mapping[10] = 10;
     const mutations = actions.length;
     await page.goto("https://relay.invalid/?slot=pi");
     await page.locator('.hero [data-press="cross"].lit').waitFor();
@@ -302,7 +315,37 @@ async function check(browser, lang, width) {
       return failures;
     });
     assert.deepEqual(misaligned, []);
+    assert.equal(await page.evaluate(() => layout.current()[10]), 10);
+    await page.locator('[data-player="2"]').click();
+    assert.equal(await page.evaluate(() => layout.current()[10]), 30);
+    assert.match(await page.locator(".models span").innerText(), /DualSense 2/);
+    await page.locator(".layout-bar button").click();
+    await page.locator(".layout-source select").selectOption("10");
+    await page.locator('.layout-grid button[value="29"]').click();
+    await page.locator('[data-player="1"]').click();
+    assert.equal(await page.locator('[data-player="2"]').getAttribute("aria-pressed"), "true");
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+    await page.locator(".layout-actions .apply").click();
+    await page.locator(".layout-editor").waitFor({ state: "hidden" });
+    assert.equal(state.players[1].mapping[10], 29);
+    assert.equal(state.pro2.mapping[10], 30);
+    await page.reload();
+    await page.locator(".layout-bar button:enabled").waitFor();
+    assert.equal(await page.evaluate(() => layout.current()[10]), 29);
+    await page.locator(".layout-bar button").click();
+    await page.locator(".layout-actions .reset").click();
+    await page.locator(".layout-actions .apply").click();
+    await page.locator(".layout-editor").waitFor({ state: "hidden" });
+    assert.equal(state.players[1].mapping[10], 10);
+    assert.equal(state.players[0].mapping[10], 10);
+    assert.equal(state.mapping[10], 10);
     assert.equal(actions.length, mutations);
+    await page.goto("https://relay.invalid/?slot=pi&view=2#settings");
+    await page.locator(".pad-surface strong").first().getByText("GL").waitFor();
+    await page.locator(".pad-options [data-edit-map]").click();
+    await page.locator("#map.pro2 .layout-editor").waitFor();
+    assert.equal(await page.locator(".layout-source select").inputValue(), "19");
+    assert.match(await page.locator(".layout-source label span").innerText(), /DualSense 2/);
     assert.deepEqual(errors, []);
     console.log("OK", lang, width);
   } catch (e) {

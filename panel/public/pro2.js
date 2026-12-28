@@ -134,6 +134,13 @@ const pro2 = (() => {
   }
   let nativeMode = false;
   window.addEventListener("hashchange", preferActive);
+  function profileStatus(s) {
+    if (!s.padProfile) return t("Pair a DualSense to edit its layout.", "Pro úpravu rozložení spáruj DualSense.");
+    const label = "DualSense " + s.player + " · ";
+    if (!s.padUp) return label + t("Applies on connection", "Použije se po připojení");
+    if (s.padProfile.applied) return label + t("Active in game", "Aktivní ve hře");
+    return label + t("Reconnect to activate the profile", "Pro aktivaci profilu ovladač znovu připoj");
+  }
   function render(s) {
     nativeMode = s.route === "native";
     ready = s.pro2?.mode === "preview";
@@ -143,7 +150,7 @@ const pro2 = (() => {
     tabs[1].href = link(true);
     section.querySelector("small").textContent = nativeMode ? t("Active", "Aktivní") : t("Preview", "Náhled");
     section.querySelector("span").textContent = nativeMode
-      ? enabled ? t("Shared layout for both controllers", "Společná mapa pro oba ovladače")
+      ? enabled ? profileStatus(s)
         : t("Classic layout · Switch 2 Pro is active", "Mapa Classic · Aktivní je Switch 2 Pro")
       : enabled ? t("Local preview · Console output uses Classic.", "Místní náhled · Výstup pro konzoli je Classic.")
         : t("Current output · Classic", "Aktuální výstup · Classic");

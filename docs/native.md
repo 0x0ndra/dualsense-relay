@@ -18,7 +18,15 @@ The DualSense pads stay on the Pi radio. Each BT500 is handed to one backend as 
 
 After that each controller reconnects on its own when you press PS. Which DualSense gets which adapter depends on the order you switch them on. **Auto** and **Pi only** return to the Classic bridge.
 
-The Raspberry Pi tab shows whether a controller and the console are connected. Details are in `journalctl -u 'switch-pad-native@*'`. Pairing another DualSense, changing settings or running the controller test stops the native services for a moment. The button layout is the one from the Switch 2 Pro preview.
+The Raspberry Pi tab shows whether a controller and the console are connected. Details are in `journalctl -u 'switch-pad-native@*'`. Pairing another DualSense, changing settings or running the controller test stops the native services for a moment.
+
+## Per-controller layouts
+
+Choose the DualSense tile, open **Map → Switch 2 Pro** and select **Remap buttons**. Save to apply the layout to that controller. **Defaults → Save layout** restores only that pad. The same layout follows it across reconnects and adapter changes. The numbers in the panel identify views and can differ from the player order on the console.
+
+Each pad starts with the existing Switch 2 Pro preview layout. Its first custom save creates a private profile on the Pi. Classic layouts stay separate. Forgetting the DualSense also removes its individual profile.
+
+An active backend confirms each new layout to the panel. When upgrading an already running game, reconnect each DualSense once to load the updated backend. Later edits take effect during play.
 
 ## Verified and unverified
 

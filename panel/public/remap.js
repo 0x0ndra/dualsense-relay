@@ -90,6 +90,8 @@ const layout = (() => {
     version = 0,
     active = defaults.slice(),
     base,
+    profile,
+    editingProfile,
     draft,
     source = 10,
     pending = false,
@@ -130,16 +132,12 @@ const layout = (() => {
     if (gesture)
       gesture.textContent =
         local < 0 ? t("Relay shortcut disabled", "Zkratka Relay je vypnutá") : "Relay · " + src[local];
-    const touch = document.querySelectorAll(".pad-surface strong");
-    if (!testing) [19, 0, 20].forEach((id, i) => {
-      if (touch[i]) touch[i].textContent = names[active[id]];
-    });
     open.disabled = !ready;
     if (!draft) return;
     selector.value = source;
     const target = values[source];
     const changed = values.filter((v, i) => v !== base[i]).length;
-    const conflict = !eq(active, base);
+    const conflict = !ready || editingProfile !== profile || !eq(active, base);
     for (const b of targets) b.setAttribute("aria-pressed", String(+b.value === target));
     editor.querySelector(".layout-count").textContent = changed
       ? t("Unsaved", "Neuloženo") + " · " + changed
@@ -155,7 +153,9 @@ const layout = (() => {
     reset.disabled = eq(values, defaults);
     undo.disabled = target === defaults[source];
     apply.disabled = pending || !changed || conflict;
-    note.textContent = conflict
+    note.textContent = !ready || editingProfile !== profile
+      ? t("Controller changed. Cancel and select it again.", "Ovladač se změnil. Zruš úpravy a vyber ho znovu.")
+      : conflict
       ? t(
           "Another device saved changes. Cancel to reload.",
           "Rozložení změnilo jiné zařízení. Zruš úpravy a načti ho znovu.",
@@ -176,6 +176,7 @@ const layout = (() => {
               ? t("The button activates at half travel.", "Tlačítko sepne při polovičním vychýlení.")
               : target >= 20 && target < 28 && source < 21
                 ? t("A press moves the stick all the way.", "Stisk vychýlí páčku až na doraz.")
+                : profile ? t("Save to change only the selected DualSense.", "Změny se uloží jen pro vybraný DualSense.")
                 : testing ? t("Saved separately for local tests.", "Ukládá se zvlášť pro místní testy.") : t(
                     "Select either drawing or use the controls here. Save to apply in game.",
                     "Vybírej na obrázcích nebo tady. Ve hře se změny projeví po uložení.",
@@ -196,6 +197,7 @@ const layout = (() => {
   function edit(index = 10) {
     if (!ready || pending) return;
     if (!draft) {
+      editingProfile = profile;
       base = active.slice();
       draft = base.slice();
     }
@@ -241,7 +243,7 @@ const layout = (() => {
     ];
     editor.innerHTML = `
       <div class="layout-source">
-        <label>DualSense<select>${order.map((i) => '<option value="' + i + '">' + src[i] + "</option>").join("")}</select></label>
+        <label><span>DualSense</span><select>${order.map((i) => '<option value="' + i + '">' + src[i] + "</option>").join("")}</select></label>
         <button class="detect"></button>
         <button class="undo">${t("Reset input", "Vrátit tlačítko")}</button>
         <span class="layout-count"></span>
@@ -295,17 +297,25 @@ const layout = (() => {
     q(".cancel").onclick = close;
     apply = q(".apply");
     apply.onclick = async () => {
-      if (pending || !draft || !eq(base, active)) return;
+      if (pending || !draft || !ready || editingProfile !== profile || !eq(base, active)) return;
       pending = true;
       learn = false;
       editor.inert = true;
       refresh();
       try {
-        const r = await request({ action: testing ? "pro2Map" : "remap", mapping: draft, base });
+        const req = { action: testing ? "pro2Map" : "remap", mapping: draft, base };
+        if (profile) req.mac = profile;
+        const r = await request(req);
         if (!eq(r.mapping, draft)) throw Error(t("Save not confirmed.", "Uložení se nepotvrdilo."));
         version++;
         active = r.mapping;
-        if (testing) state.pro2.mapping = active;
+        if (editingProfile) {
+          const pad = state.players?.find(p => state.pads[p.index] === editingProfile);
+          if (pad) {
+            pad.mapping = active;
+            pad.applied = false;
+          }
+        } else if (testing) state.pro2.mapping = active;
         else state.mapping = active;
         close();
         toast(t("Layout saved", "Rozložení uloženo"));
@@ -321,6 +331,17 @@ const layout = (() => {
     document.querySelectorAll("[data-edit-map]").forEach(
       (b) =>
         (b.onclick = () => {
+          if (!testing && state?.route === "native" && b.closest(".pad-options")) {
+            if (dirty || saving || livePanel.pending || draft)
+              return toast(t("Save or discard changes first.", "Nejdřív ulož nebo zruš změny."));
+            const url = new URL(location.href);
+            url.searchParams.set("preview", "pro2");
+            url.searchParams.set("view", state.player || 1);
+            url.searchParams.set("edit", "touch");
+            url.hash = "map";
+            location.assign(url);
+            return;
+          }
           location.hash = "map";
           edit(+b.dataset.editMap);
           requestAnimationFrame(() => editor.scrollIntoView({ block: "nearest" }));
@@ -340,12 +361,33 @@ const layout = (() => {
   }
   function update(s) {
     if (pending) return;
-    if (testing) s = { ...s, mapping: s.pro2?.mapping };
+    const native = testing && s.route === "native";
+    profile = native && s.padProfile ? s.pads[s.padProfile.index] : null;
+    if (testing) {
+      s = { ...s, mapping: native ? (profile && s.padProfile.mapping) : s.pro2?.mapping };
+      if (editor) editor.querySelector(".layout-source label span").textContent =
+        profile ? "DualSense " + s.player : "DualSense";
+    }
     ready = Array.isArray(s.mapping) && s.mapping.length === 29;
     active = ready ? s.mapping : defaults.slice();
     if (!ready && !testing) {
       active[19] = s.settings.DS_PAD_LEFT ?? 1;
       active[20] = s.settings.DS_PAD_RIGHT ?? 2;
+    }
+    if (view) {
+      const touch = document.querySelectorAll(".pad-surface strong");
+      const map = s.route === "native" ? s.padProfile?.mapping : active;
+      [19, 0, 20].forEach((id, i) => {
+        const target = map?.[id];
+        if (touch[i]) touch[i].textContent = names[target] ?? ["C", "GL", "GR"][target - 28] ?? "–";
+      });
+      if (profile && ready && new URL(location.href).searchParams.get("edit") === "touch") {
+        const url = new URL(location.href);
+        url.searchParams.delete("edit");
+        history.replaceState(null, "", url);
+        edit(19);
+        requestAnimationFrame(() => editor.scrollIntoView({ block: "nearest" }));
+      }
     }
     refresh();
   }

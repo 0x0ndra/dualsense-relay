@@ -1,12 +1,14 @@
-"""Optional, passive Switch 2 Pro input preview. No radio writes or pairing."""
+"""Switch 2 Pro button profiles and passive input preview."""
 
 import ctypes as ct
 import json
+import re
 import struct
 import time
 from functools import lru_cache
 from pathlib import Path
 
+from pairing import MAC
 from radios import atomic_write
 
 LIBRARY = Path("/opt/switch-pad-panel/relay-pro2.so")
@@ -33,13 +35,35 @@ def mapping(radio):
         return DEFAULT.copy()
 
 
-def save(radio, req):
+def profile_path(radio, mac):
+    if radio.slot != "pi" or type(mac) is not str or not re.fullmatch(MAC, mac):
+        raise ValueError()
+    return radio.directory / f"pro2-map-{mac}.csv"
+
+
+def profile(radio, mac, fallback):
+    path = profile_path(radio, mac)
+    try:
+        data = path.read_text().split(",")
+        if any(not re.fullmatch("[0-9]{1,2}", n) for n in data):
+            return fallback
+        return validate([int(n) for n in data])
+    except (OSError, ValueError):
+        return fallback
+
+
+def save(radio, req, mac=None):
     layout = validate(req["mapping"])
     current = mapping(radio)
+    if mac is not None:
+        current = profile(radio, mac, current)
     if validate(req["base"]) != current:
         return {"error": "Mapping changed in another tab. Reload the current layout."}
     if layout != current:
-        atomic_write(radio.directory / "pro2-map.json", json.dumps(layout) + "\n")
+        if mac is None:
+            atomic_write(radio.directory / "pro2-map.json", json.dumps(layout) + "\n")
+        else:
+            atomic_write(profile_path(radio, mac), ",".join(map(str, layout)))
     return {"mapping": layout}
 
 

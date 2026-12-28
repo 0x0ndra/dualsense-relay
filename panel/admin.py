@@ -191,6 +191,8 @@ class Jobs:
                 self.remove(arg)
                 if self.radio.pad(arg):
                     raise RuntimeError("The Pi could not remove this controller.")
+                if self.radio.slot == "pi":
+                    pro2.profile_path(self.radio, arg).unlink(missing_ok=True)
                 if self.radio.config()["GAMEPAD_MAC"] == arg:
                     self.radio.update({"GAMEPAD_MAC": ""})
             elif action == "forgetConsole":
@@ -496,6 +498,39 @@ def status(jobs):
     )
 
 
+def pro2_status(jobs, result):
+    radio = jobs.radio
+    shared = pro2.mapping(radio)
+    settings = result["settings"]
+    options = (
+        settings["DS_DEADZONE"],
+        settings["DS_TRIGGER_POINT"],
+        settings["DS_MOTION"],
+    )
+    players = result.get("players", [])
+    if players:
+        # Either BT500 can serve either pad. Match the private acknowledgement
+        # by controller identity and exact layout, never by USB or view order.
+        confirmed = set()
+        for slot in USB:
+            with suppress(OSError):
+                confirmed.add(native.state(slot).with_name("profile").read_bytes())
+        for player, meter in zip(players, (jobs.meter, jobs.other), strict=False):
+            mac = result["pads"][player["index"]]
+            layout = pro2.profile(radio, mac, shared)
+            player["mapping"] = layout
+            player["applied"] = mac.encode("ascii") + bytes(layout) in confirmed
+            meter.preview.configure((layout, *options))
+    else:
+        jobs.meter.preview.configure((shared, *options))
+    return {
+        "mapping": shared,
+        "mode": "preview",
+        "testAvailable": "usb1" in result["radios"] and input_test.HELPER.is_file(),
+        "testRunning": result["radios"][radio.slot]["testing"],
+    }
+
+
 def dispatch(req, jobs, radios):
     radio = jobs.radio
     action = req["action"]
@@ -526,23 +561,7 @@ def dispatch(req, jobs, radios):
             )
             result["nativeAvailable"] = native.available()
         if pro2.LIBRARY.is_file():
-            layout = pro2.mapping(radio)
-            settings = result["settings"]
-            options = (
-                layout,
-                settings["DS_DEADZONE"],
-                settings["DS_TRIGGER_POINT"],
-                settings["DS_MOTION"],
-            )
-            jobs.meter.preview.configure(options)
-            if result.get("players"):
-                jobs.other.preview.configure(options)
-            result["pro2"] = {
-                "mapping": layout,
-                "mode": "preview",
-                "testAvailable": "usb1" in radios and input_test.HELPER.is_file(),
-                "testRunning": result["radios"][radio.slot]["testing"],
-            }
+            result["pro2"] = pro2_status(jobs, result)
         return result
     if action in ROUTES:
         if len(req) != 1 or "usb1" not in radios or busy() or jobs.busy():
@@ -586,6 +605,12 @@ def dispatch(req, jobs, radios):
         if not pro2.LIBRARY.is_file():
             raise ValueError()
         if action == "pro2Map":
+            if radio.slot == "pi" and native.marker().is_file():
+                if type(arg) is not str or not radio.pad(arg):
+                    raise ValueError()
+                return pro2.save(radio, req, arg)
+            if "mac" in req:
+                raise ValueError()
             return pro2.save(radio, req)
         cfg = radio.config()
         encoder = pro2.Encoder(

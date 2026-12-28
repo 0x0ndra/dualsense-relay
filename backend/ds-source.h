@@ -16,6 +16,9 @@ gboolean ds_source_enabled(void);
 void ds_source_set_hooks(DsSourceHook ready, DsSourceHook closed);
 gboolean ds_source_take(int index, int client, const char *address, uint8_t level);
 gboolean ds_source_parse_bond(GKeyFile *info, uint8_t out[DS_SOURCE_LINK_KEY_SIZE]);
+/* The native encoder owns a second copy for the unmapped input stream. */
+typedef gboolean (*DsProfileParser)(const char *text, uint8_t out[DS_INPUTS]);
+void ds_source_profiles(DsControls *encoder, DsProfileParser parse);
 gboolean ds_source_watch_gain(const char *directory);
 /* Comma-separated pads. Listening then waits for its turn and ends once a pad is in. */
 void ds_source_share(const char *pads);

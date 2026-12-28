@@ -64,6 +64,10 @@ static int confirm;
 static DsTimeline *timeline;
 static guint gain_watch;
 static int gain_fd = -1;
+static DsControls *profile_encoder;
+static DsProfileParser profile_parse;
+static DsMap profile_base;
+static char *config_dir, *profile_file;
 
 static const char *metrics_dir(void) {
     const char *dir = g_getenv("RUNTIME_DIRECTORY");
@@ -86,6 +90,46 @@ static void start_timeline(void) {
     close(fd);
 }
 
+void ds_source_profiles(DsControls *encoder, DsProfileParser parse) {
+    profile_encoder = encoder;
+    profile_parse = parse;
+    profile_base = encoder->map;
+}
+
+/* Once on admission, then only on a save for this pad. Preserve the running
+ * encoder's motion integration, clocks and trigger hysteresis. */
+static void read_profile(void) {
+    g_autofree char *path = g_build_filename(config_dir, profile_file, NULL);
+    g_autofree char *data = NULL;
+    g_autoptr(GError) error = NULL;
+    DsMap next = profile_base;
+    gsize length;
+    if (g_file_get_contents(path, &data, &length, &error)) {
+        if (length != strlen(data) || !profile_parse(data, next.to)) return;
+    } else if (!g_error_matches(error, G_FILE_ERROR, G_FILE_ERROR_NOENT)) return;
+    if (!controls.mapped || memcmp(&next, &controls.map, sizeof(next))) {
+        mute_since = 0;
+        controls.clicked = false;
+        controls.map = next;
+        controls.mapped = true;
+    }
+    if (memcmp(&next, &profile_encoder->map, sizeof(next))) {
+        profile_encoder->clicked = false;
+        profile_encoder->map = next;
+    }
+    /* Acknowledge the exact layout in the private, transient service directory.
+     * The dashboard can distinguish an old process from a live update. */
+    const char *runtime = g_getenv("RUNTIME_DIRECTORY");
+    if (runtime) {
+        g_autofree char *ack = g_build_filename(runtime, "profile", NULL);
+        char bytes[17 + DS_INPUTS];
+        memcpy(bytes, source, 17);
+        memcpy(bytes + 17, next.to, DS_INPUTS);
+        if (!g_file_set_contents(ack, bytes, sizeof(bytes), NULL))
+            log_event("profile_status_error", "Could not confirm layout");
+    }
+}
+
 /* Read gain and the button map from the root-owned panel config after an atomic save.
  * No disk polling, subprocess or new radio connection. */
 static void read_gain(const char *path) {
@@ -95,7 +139,7 @@ static void read_gain(const char *path) {
     guint64 value = 0;
     gboolean valid = FALSE;
     for (int i = 0; lines[i]; i++) {
-        if (g_str_has_prefix(lines[i], "DS_MAP=")) {
+        if (!profile_encoder && g_str_has_prefix(lines[i], "DS_MAP=")) {
             DsMap next;
             if (ds_map_parse(&next, lines[i]+7) &&
                 (!controls.mapped || memcmp(&next, &controls.map, sizeof(next)))) {
@@ -126,19 +170,23 @@ static gboolean gain_changed(gint fd, GIOCondition condition, gpointer user) {
     }
     _Alignas(struct inotify_event) char buffer[4096];
     ssize_t n = read(fd, buffer, sizeof(buffer));
+    gboolean gain_dirty = FALSE, profile_dirty = FALSE;
     for (ssize_t i = 0; i < n;) {
         const struct inotify_event *e = (const struct inotify_event *)(buffer+i);
-        if ((e->mask & IN_Q_OVERFLOW) || (e->len && !strcmp(e->name, "bridge.env"))) {
-            read_gain(user);
-            break;
-        }
+        gboolean overflow = (e->mask & IN_Q_OVERFLOW) != 0;
+        gain_dirty |= overflow || (e->len && !strcmp(e->name, "bridge.env"));
+        profile_dirty |= overflow || (profile_file && e->len && !strcmp(e->name, profile_file));
         i += sizeof(*e) + e->len;
     }
+    if (gain_dirty) read_gain(user);
+    if (profile_file && profile_dirty) read_profile();
     return G_SOURCE_CONTINUE;
 }
 
 gboolean ds_source_watch_gain(const char *directory) {
     if (gain_fd >= 0) return FALSE;
+    g_free(config_dir);
+    config_dir = g_strdup(directory);
     gain_fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     if (gain_fd < 0) return FALSE;
     if (inotify_add_watch(gain_fd, directory, IN_MOVED_TO | IN_CLOSE_WRITE) < 0) {
@@ -358,6 +406,11 @@ static void drop(void) {
         watches[i] = 0;
         channels[i] = -1;
     }
+    if (profile_file && g_getenv("RUNTIME_DIRECTORY")) {
+        g_autofree char *ack = g_build_filename(metrics_dir(), "profile", NULL);
+        g_unlink(ack);
+    }
+    g_clear_pointer(&profile_file, g_free);
     neutral();
     char detail[96];
     snprintf(detail, sizeof(detail), "peer=%s reports=%u invalid=%u", source, reports, invalid_reports);
@@ -511,6 +564,10 @@ gboolean ds_source_take(int index, int client, const char *address, uint8_t leve
         return TRUE;
     }
     if (!idle_watch) idle_watch = g_timeout_add_seconds(PARTIAL_TIMEOUT_SECONDS, idle_check, NULL);
+    if (profile_encoder && config_dir && !profile_file) {
+        profile_file = g_strdup_printf("pro2-map-%s.csv", source);
+        read_profile();
+    }
     channels[index] = client;
     watches[index] = g_unix_fd_add(client, G_IO_IN | G_IO_HUP | G_IO_ERR, receive, GINT_TO_POINTER(index));
     char detail[64];
@@ -674,5 +731,8 @@ void ds_source_close(void) {
     ds_pacer.timeline = NULL;
     on_closed = NULL;
     drop();
+    profile_encoder = NULL;
+    profile_parse = NULL;
+    g_clear_pointer(&config_dir, g_free);
     close_listeners();
 }

@@ -301,6 +301,70 @@ static void loopback(void) {
     close(data[1]);
 }
 
+static gboolean parse_profile(const char *text, uint8_t out[DS_INPUTS]) {
+    DsMap layout;
+    if (!ds_map_parse(&layout, text)) return FALSE;
+    memcpy(out, layout.to, DS_INPUTS);
+    return TRUE;
+}
+
+static void pad_profiles(void) {
+    const char *first = "01:02:03:04:05:06", *second = "10:11:12:13:14:15";
+    const char *swap = "0,1,2,3,4,5,6,7,8,10,9,11,12,13,19,15,16,17,18,1,2,20,21,22,23,24,25,26,27";
+    const char *base = "0,1,2,3,4,5,6,7,8,9,10,11,12,13,19,15,16,17,18,1,2,20,21,22,23,24,25,26,27";
+    g_autofree char *dir = g_dir_make_tmp("relay-XXXXXX", NULL);
+    g_autofree char *other = g_build_filename(dir, "pro2-map-01:02:03:04:05:06.csv", NULL);
+    g_autofree char *path = g_build_filename(dir, "pro2-map-10:11:12:13:14:15.csv", NULL);
+    g_autofree char *env = g_build_filename(dir, "bridge.env", NULL);
+    g_autofree char *ack = g_build_filename(dir, "profile", NULL);
+    g_autofree char *old = g_strdup(g_getenv("RUNTIME_DIRECTORY"));
+    g_setenv("RUNTIME_DIRECTORY", dir, TRUE);
+    g_assert_true(g_file_set_contents(path, swap, -1, NULL));
+    DsControls encoder = {.mapped = true};
+    g_assert_true(ds_map_parse(&encoder.map, base));
+    ProState state = {0};
+    gint64 release = 0;
+    int data[2], control[2];
+    g_assert_cmpint(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, control), ==, 0);
+    g_assert_cmpint(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, data), ==, 0);
+    g_assert_true(ds_source_configure(first, &state, &release, no_log));
+    ds_source_share("01:02:03:04:05:06,10:11:12:13:14:15");
+    ds_source_profiles(&encoder, parse_profile);
+    g_assert_true(ds_source_watch_gain(dir));
+    g_assert_true(ds_source_take(0,control[0],second,BT_SECURITY_MEDIUM));
+    g_assert_true(ds_source_take(1,data[0],second,BT_SECURITY_MEDIUM));
+    g_assert_cmpuint(encoder.map.to[10], ==, DS_A);
+    g_autofree char *confirmed = NULL;
+    gsize length;
+    g_assert_true(g_file_get_contents(ack, &confirmed, &length, NULL));
+    g_assert_cmpmem(confirmed, 17, second, 17);
+    g_assert_cmpmem(confirmed+17, length-17, encoder.map.to, DS_INPUTS);
+    g_assert_true(g_file_set_contents(other, base, -1, NULL));
+    g_assert_true(g_file_set_contents(path, "1,2", -1, NULL));
+    save_gain(dir, "DS_MAP=0,1,2,3,4,5,6,7,8,9,10,11,12,13,19,15,16,17,18,1,2,20,21,22,23,24,25,26,27\n");
+    g_assert_cmpuint(encoder.map.to[10], ==, DS_A);
+    uint8_t cross[] = {0xa1,1,128,128,128,128,0x28,0,0,0,0};
+    for (int i=0; i<2; ++i) {
+        g_assert_cmpint(write(data[1], cross, sizeof(cross)), ==, sizeof(cross));
+        g_assert_true(g_main_context_iteration(NULL, FALSE));
+        g_assert_cmpint(state.buttons[0], ==, i ? 4 : 8);
+        if (!i) {
+            g_assert_cmpint(g_rename(other, path), ==, 0);
+            save_gain(dir, "DS_RUMBLE=75\n");
+            g_assert_cmpuint(encoder.map.to[10], ==, DS_B);
+        }
+    }
+    ds_source_close();
+    g_assert_false(g_file_test(ack, G_FILE_TEST_EXISTS));
+    if (old) g_setenv("RUNTIME_DIRECTORY",old,TRUE);
+    else g_unsetenv("RUNTIME_DIRECTORY");
+    close(control[1]);
+    close(data[1]);
+    g_unlink(env);
+    g_unlink(path);
+    g_rmdir(dir);
+}
+
 static unsigned dispatches;
 
 static void dispatched(void) { ++dispatches; }
@@ -608,5 +672,6 @@ int main(int argc, char **argv) {
     g_test_add_func("/ds/trigger-point",trigger_point);
     g_test_add_func("/ds/button-priority",button_priority);
     g_test_add_func("/ds/timeline",timeline);
+    g_test_add_func("/ds/pad-profiles",pad_profiles);
     return g_test_run();
 }
