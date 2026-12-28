@@ -5,6 +5,7 @@ import signal
 import subprocess as sp
 from contextlib import contextmanager, suppress
 
+import native
 from input_test import running
 from radios import ETC, USB, command, inventory, onboard_only, profiles
 
@@ -34,6 +35,17 @@ def choose_route(mode):
     radios = profiles(inventory())
     marker = ETC / "onboard-only"
     pi = radios["pi"]
+    if mode == "native":
+        if not native.available() or not pi.hci or running(pi):
+            raise ValueError()
+        if not native.pads(pi):
+            raise RuntimeError("Pair a DualSense with the Pi Bluetooth first.")
+        marker.unlink(missing_ok=True)
+        native.marker().touch(mode=0o600)
+        reconcile(radios)
+        return
+    native.marker().unlink(missing_ok=True)
+    native.stop()
     if mode == "onboard":
         if not pi.hci or running(pi):
             raise ValueError()
@@ -57,6 +69,17 @@ def choose_route(mode):
 
 
 def reconcile(radios, lost=(), previous=None):
+    if native.marker().is_file():
+        # The backends own the BT500 adapters, so BlueZ no longer lists them.
+        for radio in radios.values():
+            if radio.active():
+                stop(radio)
+        if running(radios["pi"]):
+            native.stop()  # The controller test needs the Pi radio.
+            return
+        with suppress(sp.CalledProcessError):
+            native.sync(radios["pi"])
+        return
     if onboard_only():
         activate_onboard(radios["pi"])
         for slot in USB:

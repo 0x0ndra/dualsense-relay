@@ -64,11 +64,11 @@ class Preview(unittest.TestCase):
                     target=srv.serve_forever, args=(0.02,), daemon=True
                 ).start()
 
-            def request(origin):
+            def request(origin, **options):
                 sock = socket.socket(socket.AF_UNIX)
                 sock.settimeout(2)
                 sock.connect(d + "/web")
-                body = b'{"action":"inputs"}'
+                body = json.dumps({"action": "inputs", **options}).encode()
                 sock.sendall(
                     (
                         "POST /api HTTP/1.0\r\nX-Forwarded-Host: test.invalid\r\n"
@@ -115,6 +115,37 @@ class Preview(unittest.TestCase):
                     feed.reset()
                     self.assertEqual(stream.read().strip(), b"")
                     self.assertEqual(feed.viewers, 0)
+                for invalid in [True, -1, 0, 3, "2", None]:
+                    with request(
+                        "https://test.invalid", player=invalid
+                    ) as invalid_client:
+                        self.assertIn(b"400", invalid_client.recv(80))
+                with request(
+                    "https://test.invalid", slot="usb1", player=2
+                ) as invalid_client:
+                    self.assertIn(b"400", invalid_client.recv(80))
+                second = session.return_value[0].other.inputs
+                with (
+                    patch.object(admin.native, "marker") as marker,
+                    request("https://test.invalid", player=2) as client,
+                    client.makefile("rb") as stream,
+                ):
+                    self.assertIn(b"200", stream.readline())
+                    while stream.readline().strip():
+                        pass
+                    for _ in range(100):
+                        if second.viewers:
+                            break
+                        time.sleep(0.005)
+                    self.assertEqual(second.viewers, 1)
+                    self.assertEqual(feed.viewers, 0)
+                    marker.assert_called()
+                    second.publish(sample())
+                    self.assertEqual(
+                        json.loads(stream.readline()[6:]), list(second.value)
+                    )
+                    second.reset()
+                    self.assertEqual(stream.read().strip(), b"")
             finally:
                 for srv in servers:
                     srv.shutdown()

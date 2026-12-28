@@ -1,0 +1,45 @@
+[Unit]
+Description=DualSense to Switch 2 as a native Pro Controller on %i
+Requires=switch-pad-bluez.service
+After=switch-pad-bluez.service
+PartOf=switch-pad-bluez.service
+
+[Service]
+StateDirectory=pcble2gamepad
+StateDirectoryMode=0700
+RuntimeDirectory=switch-pad-native-%i
+RuntimeDirectoryMode=0700
+EnvironmentFile=/etc/switch-pad/panel.env
+EnvironmentFile=/etc/switch-pad/bridge.env
+ExecStart=/usr/bin/python3 -B -s /opt/switch-pad-panel/native.py run %i
+StandardInput=null
+CPUSchedulingPolicy=fifo
+CPUSchedulingPriority=20
+# BlueZ system bus and two Bluetooth controllers are the only required sockets.
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE
+RestrictAddressFamilies=AF_UNIX AF_BLUETOOTH
+IPAddressDeny=any
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0077
+LimitCORE=0
+# The backend exits when the DualSense leaves, then waits for it again.
+Restart=always
+RestartSec=2

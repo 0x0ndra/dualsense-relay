@@ -22,7 +22,7 @@ const pro2 = (() => {
   function link(open) {
     const url = new URL(location.href);
     if (open) url.searchParams.set("preview", "pro2");
-    else url.searchParams.delete("preview");
+    else url.searchParams.set("preview", "classic");
     url.searchParams.set("slot", radioPanel.slot);
     url.hash = "map";
     return url.href;
@@ -127,12 +127,27 @@ const pro2 = (() => {
               ? t("Connected · Vibration is off in Settings.", "Připojeno · V nastavení jsou vibrace vypnuté.")
               : t("Connected · Try L2, R2 or a short vibration.", "Připojeno · Vyzkoušej L2, R2 nebo krátkou vibraci.");
   }
+  function preferActive() {
+    if (enabled || location.hash !== "#map" || !ready || !nativeMode ||
+        new URL(location.href).searchParams.has("preview") || layout.editing || dirty || saving) return;
+    location.replace(link(true));
+  }
+  let nativeMode = false;
+  window.addEventListener("hashchange", preferActive);
   function render(s) {
+    nativeMode = s.route === "native";
     ready = s.pro2?.mode === "preview";
     section.hidden = !ready && !enabled;
     const tabs = section.querySelectorAll("a");
     tabs[0].href = link(false);
     tabs[1].href = link(true);
+    section.querySelector("small").textContent = nativeMode ? t("Active", "Aktivní") : t("Preview", "Náhled");
+    section.querySelector("span").textContent = nativeMode
+      ? enabled ? t("Shared layout for both controllers", "Společná mapa pro oba ovladače")
+        : t("Classic layout · Switch 2 Pro is active", "Mapa Classic · Aktivní je Switch 2 Pro")
+      : enabled ? t("Local preview · Console output uses Classic.", "Místní náhled · Výstup pro konzoli je Classic.")
+        : t("Current output · Classic", "Aktuální výstup · Classic");
+    preferActive();
     if (!enabled) return;
     tester.querySelector("button").disabled = !ready;
     renderDevice(s);

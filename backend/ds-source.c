@@ -35,13 +35,16 @@ static ProState *state;
 static gint64 *release_at;
 static DsSourceLog log_event;
 static int channels[2] = {-1, -1}, listeners[2] = {-1, -1};
-static guint watches[2];
+static guint watches[2], listener_watches[2];
+static char *shared_pads; /* any of these pads may take this listener */
+static bdaddr_t listen_local;
 static unsigned reports;
 static DsSourceHook on_ready, on_closed;
 static gint64 last_change;
 static int adapter_index;
 DsPacer ds_pacer;
 static DsSourceHook on_change;
+static DsSourceInput on_input;
 static DsMotion motion;
 static DsControls controls;
 static DsEffects effects;
@@ -156,6 +159,8 @@ static int setting(const char *name, int fallback, int min, int max) {
 }
 
 void ds_source_set_change_hook(DsSourceHook hook) { on_change = hook; }
+void ds_source_set_input_hook(DsSourceInput hook) { on_input = hook; }
+int ds_source_gain(void) { return gain; }
 
 static gboolean send_effects(const DsEffects *fx, gboolean reset) {
     uint8_t packet[DS_PACKET_SIZE];
@@ -167,21 +172,34 @@ static gboolean send_effects(const DsEffects *fx, gboolean reset) {
     return TRUE;
 }
 
+/* Save an onset that might otherwise disappear between two writes. */
+static void latch(void) {
+    if (!vibrating) {
+        peak_high = MAX(peak_high, effects.high);
+        peak_low = MAX(peak_low, effects.low);
+    }
+    if (!effects.high && !effects.low) return;
+    active_rumble++;
+    rumble_until = g_get_monotonic_time() + 180000;
+}
+
+/* Motor levels already decoded and scaled by the caller. */
+void ds_source_levels(uint8_t low, uint8_t high) {
+    if (!enhanced) return;
+    if (!state->vibration) low = high = 0;
+    if (low != effects.low || high != effects.high) dirty = TRUE;
+    effects.low = low;
+    effects.high = high;
+    latch();
+}
+
 void ds_source_feedback(const uint8_t *packet, size_t size) {
     if (!enhanced) return;
     uint8_t high = effects.high, low = effects.low;
     if (!state->vibration) {
         effects.high = effects.low = peak_high = peak_low = 0;
     } else if (ds_rumble(packet, size, gain, &effects)) {
-        /* Save an onset that might otherwise disappear between two writes. */
-        if (!vibrating) {
-            peak_high = MAX(peak_high, effects.high);
-            peak_low = MAX(peak_low, effects.low);
-        }
-        if (effects.high || effects.low) {
-            active_rumble++;
-            rumble_until = g_get_monotonic_time() + 180000;
-        }
+        latch();
     }
     if (!state->vibration) confirm_until = 0;
     if (high != effects.high || low != effects.low || effects.lights != state->lights) dirty = TRUE;
@@ -373,6 +391,7 @@ static gboolean process_input(const uint8_t *packet, size_t size) {
         invalid_reports++;
         return FALSE;
     }
+    if (on_input) on_input(&input);
     if (enhanced || controls.mapped) ds_controls(&controls, &input);
     if (enhanced && input.extended) {
         gint64 now = g_get_monotonic_time();
@@ -459,9 +478,33 @@ void ds_source_set_hooks(DsSourceHook ready, DsSourceHook closed) {
     on_closed = closed;
 }
 
+static void close_listeners(void) {
+    for (int i = 0; i < 2; i++) {
+        if (listener_watches[i]) g_source_remove(listener_watches[i]);
+        if (listeners[i] >= 0) close(listeners[i]);
+        listener_watches[i] = 0;
+        listeners[i] = -1;
+    }
+}
+
+/* Backends that take turns on one adapter serve whichever listed pad arrives. */
+void ds_source_share(const char *pads) {
+    g_free(shared_pads);
+    shared_pads = g_ascii_strup(pads, -1);
+}
+
+static gboolean known(const char *address) {
+    if (!g_ascii_strcasecmp(address, source)) return TRUE;
+    if (!shared_pads || channels[0] >= 0 || channels[1] >= 0 || bachk(address) != 0) return FALSE;
+    g_auto(GStrv) pads = g_strsplit(shared_pads, ",", -1);
+    if (!g_strv_contains((const char *const *)pads, address)) return FALSE;
+    g_strlcpy(source, address, sizeof(source));
+    return TRUE;
+}
+
 gboolean ds_source_take(int index, int client, const char *address, uint8_t level) {
     if (index < 0 || index >= 2 || client < 0 || !address || !ds_source_enabled() ||
-        level < BT_SECURITY_MEDIUM || g_ascii_strcasecmp(address, source))
+        level < BT_SECURITY_MEDIUM || !known(address))
         return FALSE;
     if (channels[index] >= 0) {
         close(client);
@@ -477,6 +520,7 @@ gboolean ds_source_take(int index, int client, const char *address, uint8_t leve
         last_change = g_get_monotonic_time();
         connected_at = last_change;
         dirty = TRUE;
+        if (shared_pads) close_listeners(); /* the next backend may listen now */
         if (on_ready) on_ready();
     }
     return TRUE;
@@ -521,18 +565,10 @@ static gboolean set_connectable(int mgmt_index) {
     return sent;
 }
 
-gboolean ds_source_listen(const bdaddr_t *local, int mgmt_index) {
-    if (!ds_source_enabled()) return TRUE;
-    adapter_index = mgmt_index;
-    start_timeline();
-    const char *slot = g_getenv("RELAY_SLOT");
-    gboolean usb = !g_strcmp0(slot, "usb1") || !g_strcmp0(slot, "usb2");
-    g_autofree char *directory = g_build_filename("/etc/switch-pad", usb ? slot : NULL, NULL);
-    if (!ds_source_watch_gain(directory) && !access(directory, F_OK))
-        log_event("source_gain_error", "Live gain updates unavailable");
+static gboolean open_listeners(void) {
     for (int i = 0; i < 2; i++) {
         struct sockaddr_l2 address = {.l2_family = AF_BLUETOOTH, .l2_psm = htobs(i ? 19 : 17)};
-        bacpy(&address.l2_bdaddr, local);
+        bacpy(&address.l2_bdaddr, &listen_local);
         int central = L2CAP_LM_MASTER;
         listeners[i] = socket(AF_BLUETOOTH, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, BTPROTO_L2CAP);
         if (listeners[i] >= 0 && setsockopt(listeners[i], SOL_L2CAP, L2CAP_LM, &central, sizeof(central)) < 0)
@@ -542,10 +578,41 @@ gboolean ds_source_listen(const bdaddr_t *local, int mgmt_index) {
             setsockopt(listeners[i], SOL_BLUETOOTH, BT_SECURITY, &security, sizeof(security)) < 0 ||
             bind(listeners[i], (struct sockaddr *)&address, sizeof(address)) < 0 ||
             listen(listeners[i], 1) < 0) {
-            log_event("source_listen_error", strerror(errno));
+            int reason = errno;
+            close_listeners();
+            errno = reason;
             return FALSE;
         }
-        g_unix_fd_add(listeners[i], G_IO_IN, accept_source, GINT_TO_POINTER(i));
+        listener_watches[i] = g_unix_fd_add(listeners[i], G_IO_IN, accept_source, GINT_TO_POINTER(i));
+    }
+    return TRUE;
+}
+
+static gboolean retry_listen(gpointer unused) {
+    (void)unused;
+    if (!open_listeners()) return G_SOURCE_CONTINUE;
+    log_event("source_listening", source);
+    return G_SOURCE_REMOVE;
+}
+
+gboolean ds_source_listen(const bdaddr_t *local, int mgmt_index) {
+    if (!ds_source_enabled()) return TRUE;
+    adapter_index = mgmt_index;
+    start_timeline();
+    const char *slot = g_getenv("RELAY_SLOT");
+    gboolean usb = !g_strcmp0(slot, "usb1") || !g_strcmp0(slot, "usb2");
+    g_autofree char *directory = g_build_filename("/etc/switch-pad", usb ? slot : NULL, NULL);
+    if (!ds_source_watch_gain(directory) && !access(directory, F_OK))
+        log_event("source_gain_error", "Live gain updates unavailable");
+    bacpy(&listen_local, local);
+    if (!open_listeners()) {
+        int reason = errno;
+        if (!shared_pads || reason != EADDRINUSE) {
+            log_event("source_listen_error", strerror(reason));
+            return FALSE;
+        }
+        log_event("source_waiting", "Another backend is listening");
+        g_timeout_add(300, retry_listen, NULL);
     }
     gboolean require_ready = usb || g_getenv("RELAY_INPUT_TEST") != NULL;
     if (!set_connectable(mgmt_index)) {
@@ -607,6 +674,5 @@ void ds_source_close(void) {
     ds_pacer.timeline = NULL;
     on_closed = NULL;
     drop();
-    for (int i = 0; i < 2; i++)
-        if (listeners[i] >= 0) close(listeners[i]);
+    close_listeners();
 }

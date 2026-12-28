@@ -5,7 +5,8 @@ import sys
 import time
 from pathlib import Path
 
-from radios import USB, command, inventory, profiles
+import native
+from radios import USB, command, inventory, native_route, profiles
 from radios import input_directory as directory
 
 HELPER = Path("/opt/switch-pad/relay-input-test")
@@ -29,13 +30,15 @@ def control(radio, action):
         if (
             running(radio)
             or not radio.ready()
-            or not radio.active()
-            or radio.links(strict=True)
+            or not (native_route() or radio.active())
+            or (native.console_up() if native_route() else radio.links(strict=True))
         ):
             raise ValueError()
         command("systemctl", "is-active", "--quiet", "switch-pad-router.service")
         try:
             command("systemctl", "stop", radio.unit)
+            if native_route():
+                native.stop()
             command("systemctl", "start", unit, timeout=7)
         except Exception:
             command("systemctl", "--no-block", "reload", "switch-pad-router.service")

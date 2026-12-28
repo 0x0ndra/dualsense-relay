@@ -34,12 +34,14 @@ def handoff(request, worker, *args):
     return True
 
 
-def relay(client, rpc, allowed, slot="pi", preview=False):
+def relay(client, rpc, allowed, slot="pi", preview=False, player=1):
     with socket.socket(socket.AF_UNIX) as upstream:
         upstream.settimeout(2)
         upstream.connect(rpc)
         upstream.sendall(
-            json.dumps({"action": "inputs", "slot": slot, "preview": preview}).encode()
+            json.dumps(
+                {"action": "inputs", "slot": slot, "preview": preview, "player": player}
+            ).encode()
             + b"\n"
         )
         client.sendall(

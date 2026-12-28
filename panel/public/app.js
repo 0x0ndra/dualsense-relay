@@ -135,6 +135,7 @@ function devices(s) {
     s.consoles,
     s.clients,
     s.padUp,
+    s.players?.map(p => [p.index, p.connected]),
     s.consoleUp,
     s.paused,
     s.active,
@@ -145,11 +146,13 @@ function devices(s) {
   rendered = key;
   $("pads").innerHTML =
     s.pads
-      .map((mac) =>
+      .map((mac, index) =>
         device(
           "DualSense" +
-            (mac === s.pad
-              ? s.padUp
+            (s.players?.some(p => p.index === index && p.connected)
+              ? t(" · Connected", " · Připojeno")
+              : mac === s.pad
+              ? s.padUp && !s.players
                 ? t(" · Connected", " · Připojeno")
                 : t(" · Selected", " · Vybráno")
               : ""),
@@ -166,7 +169,7 @@ function devices(s) {
         device(
           "Switch 2" +
             (mac === s.console
-              ? s.consoleUp
+              ? s.consoleUp && s.route !== "native"
                 ? t(" · Connected", " · Připojeno")
                 : t(" · Selected", " · Vybráno")
               : ""),
@@ -228,7 +231,9 @@ function refreshForm() {
   relayControls.refresh();
   text("modeHint", hints[form.elements.DS_TRIGGER_MODE.value]);
 }
+document.addEventListener("pad-view", (e) => render(e.detail));
 function render(s) {
+  s = radioPanel.view(s);
   state = s;
   radioPanel.render(s);
   pro2.render(s);
@@ -254,7 +259,15 @@ function render(s) {
         ? t("Disconnected", "Odpojeno")
         : t("Unpaired", "Nespárováno"),
   );
-  text("consoleHint", s.console ? "Pro Controller" : t("Pair console", "Spárovat konzoli"));
+  const native = s.route === "native";
+  const count = Object.values(s.consoleLinks || {}).filter(Boolean).length;
+  text("consoleHint", native
+    ? (count ? count + " × " : "") + "Switch 2 Pro Controller"
+    : s.console ? "Pro Controller" : t("Pair console", "Spárovat konzoli"));
+  document.querySelector(".hero h1").textContent = "DualSense" + (s.player ? " " + s.player : "");
+  document.querySelector("#console").previousElementSibling.textContent = native
+    ? t("The console uses Switch 2 Pro. The saved Classic pairing is listed below.", "Konzole používá Switch 2 Pro. Níže je uložené párování pro Classic.")
+    : t("The Pi appears as an original Nintendo Switch Pro Controller.", "Konzole vidí Raspberry Pi jako původní Nintendo Switch Pro Controller.");
   text(
     "radio",
     s.padUp
@@ -337,11 +350,17 @@ function dialog(title, description, buttons = "", busy = false) {
     "</div>";
   if (!modal.open) modal.showModal();
 }
+const routes = ["onboard", "automatic", "native"];
 const actions = {
   onboard: [
     t("Play on the original Pi Bluetooth?", "Hrát přes původní Bluetooth na Pi?"),
     t("This enables the original bridge and disconnects USB gameplay. Both BT500 profiles and pairings are kept. Select the original slot on your DualSense.", "Zapne se původní most a odpojí se hraní přes USB. Oba profily BT500 i párování zůstanou uložené. Na DualSense vyber původní slot."),
     t("Use Pi", "Zapnout Pi"),
+  ],
+  native: [
+    t("Play as a Switch 2 Pro Controller?", "Hrát jako Switch 2 Pro Controller?"),
+    t("The Pi receives DualSense inputs. Each BT500 connects one controller to the console. The first time, open Controllers > Change Grip/Order on the console. Pressing PS wakes a sleeping console.", "Pi přijímá vstupy z ovladačů DualSense. Každý BT500 připojí ke konzoli jeden ovladač. Poprvé otevři na konzoli Controllers > Change Grip/Order. Stisk PS probudí uspanou konzoli."),
+    t("Use Switch 2 Pro", "Zapnout Switch 2 Pro"),
   ],
   automatic: [
     t("Enable automatic selection?", "Zapnout automatický výběr?"),
@@ -447,7 +466,7 @@ function confirmAction(action, value) {
     desc += "\n\n" + value;
     pending[access ? "ip" : "mac"] = value;
   }
-  if (!access && !["onboard", "automatic"].includes(action) && (state.padUp || state.consoleUp))
+  if (!access && !routes.includes(action) && (state.padUp || state.players?.some(p => p.connected) || state.consoleUp))
     desc += t("\n\nThis interrupts the current connection.", "\n\nAktuální spojení se přeruší.");
   dialog(
     title,
@@ -464,10 +483,12 @@ function job(current) {
       if (current.error)
         dialog(t("Could not finish", "Akci se nepodařilo dokončit"), locale.error(current.error));
       else {
-        if (current.action === "onboard" || current.action === "automatic") {
+        if (routes.includes(current.action)) {
           toast(current.action === "onboard"
             ? t("Pi Bluetooth enabled. Select the original DualSense slot.", "Bluetooth na Pi je zapnuté. Na DualSense vyber původní slot.")
-            : t("Automatic selection enabled.", "Automatický výběr zapnutý."));
+            : current.action === "native"
+              ? t("Switch 2 Pro mode enabled. Press PS on the DualSense.", "Režim Switch 2 Pro je zapnutý. Stiskni PS na DualSense.")
+              : t("Automatic selection enabled.", "Automatický výběr zapnutý."));
           return;
         }
         if (current.action === "save") {

@@ -3,6 +3,12 @@
   color: #85dfff;
   overflow: visible;
 }
+.hero .pad {
+  height: 88%;
+}
+@media (max-width: 820px) {
+  .hero .pad { height: 79%; }
+}
 .pad-overlay.pad {
   filter: none;
 }
@@ -97,7 +103,7 @@
   color: #12161a;
   box-shadow: 0 0 18px color-mix(in srgb, var(--key) 62%, transparent);
 }
-.map-stage.monitoring .map-hit[aria-pressed="true"]:not(:hover, :focus-visible, .input-down) b {
+.map-stage.monitoring .map-hit[aria-pressed="true"]:not(:hover, :focus-visible) b {
   box-shadow: none;
 }
 .map-stage.monitoring:not(.alt) .map-hit[aria-pressed="true"]:not(.shoulder, :hover, :focus-visible) b {

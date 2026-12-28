@@ -14,23 +14,74 @@ const radioPanel = (() => {
     <div role="group" aria-label="${t("Bluetooth for gameplay", "Bluetooth pro hraní")}">
       <button type="button" data-do="automatic">${t("Auto", "Automaticky")}</button>
       <button type="button" data-do="onboard">${t("Pi only", "Jen Raspberry Pi")}</button>
+      <button type="button" data-do="native">${t("Switch 2 Pro", "Switch 2 Pro")}</button>
     </div>`;
   row.before(routeBar);
   row.setAttribute("aria-label", t("Bluetooth adapters", "Bluetooth adaptéry"));
 
+  // Monitor selection never changes the pad chosen in Devices or a console slot.
+  let selected = Number(new URL(location.href).searchParams.get("view")) === 2 ? 2 : 0;
+  let latest;
+  function view(s) {
+    latest = s;
+    if (!s.players?.length) return s;
+    const player = s.players[selected - 1] ? selected : Math.max(1, s.players.findIndex(p => p.connected) + 1);
+    const { connected, battery, charging, gaps } = s.players[player - 1];
+    return { ...s, player, padUp: connected, battery, charging, gaps };
+  }
+  function showPlayers(s) {
+    const label = t("Live controller view", "Živý náhled ovladače");
+    row.setAttribute("aria-label", label);
+    if (!row.classList.contains("players") || row.children.length !== s.players.length) {
+      previous = null;
+      row.classList.add("players");
+      row.replaceChildren();
+      s.players.forEach((pad, index) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.dataset.player = index + 1;
+        button.innerHTML = icon("gamepad-2") + "<strong>DualSense " + (index + 1) + "</strong><span></span><small></small>";
+        button.onclick = () => {
+          selected = index + 1;
+          const url = new URL(location.href);
+          url.searchParams.set("view", selected);
+          history.replaceState(null, "", url);
+          document.dispatchEvent(new CustomEvent("pad-view", { detail: latest }));
+        };
+        row.append(button);
+      });
+    }
+    s.players.forEach((pad, i) => {
+      const button = row.children[i];
+      button.setAttribute("aria-pressed", String(s.player === i + 1));
+      const recent = pad.gaps.slice(-4);
+      const total = recent.reduce((a, b) => a + b, 0);
+      button.querySelector("span").textContent = total > 0 ? Math.round(1000 * recent.length / total) + " Hz" : "";
+      const info = button.querySelector("small");
+      info.classList.toggle("running", pad.connected);
+      info.textContent = !pad.connected
+        ? t("Offline", "Odpojeno")
+        : pad.battery == null ? t("Connected", "Připojeno")
+        : (pad.charging ? "⚡ " : "") + pad.battery + " %";
+    });
+  }
   function render(s) {
     if (!s.radios || Object.keys(s.radios).length < 2) return;
     routeBar.hidden = !s.route;
     for (const b of routeBar.querySelectorAll("button")) {
       const current = b.dataset.do === s.route;
       b.setAttribute("aria-pressed", String(current));
-      b.disabled = current || (b.dataset.do === "onboard" &&
-        (!s.radios.pi?.present || s.radios.pi.testing));
+      const needsPi = b.dataset.do !== "automatic";
+      b.hidden = b.dataset.do === "native" && !s.nativeAvailable;
+      b.disabled = current || (needsPi && (!s.radios.pi?.present || s.radios.pi.testing));
     }
+    row.hidden = false;
+    if (s.player) return showPlayers(s);
+    row.classList.remove("players");
+    row.setAttribute("aria-label", t("Bluetooth adapters", "Bluetooth adaptéry"));
     const value = JSON.stringify([s.route, s.radios]);
     if (previous === value) return;
     previous = value;
-    row.hidden = false;
     row.replaceChildren();
     for (const [id, label] of Object.entries(names)) {
       const radio = s.radios[id];
@@ -43,7 +94,10 @@ const radioPanel = (() => {
       const title = document.createElement("strong");
       title.textContent = label;
       const status = document.createElement("small");
-      status.textContent = !radio.present
+      const native = s.route === "native" && (id === "pi" || s.consoleLinks?.[id]);
+      status.textContent = native
+        ? id === "pi" ? "DualSense" : t("Console", "Konzole")
+        : !radio.present
         ? t("Unplugged", "Odpojeno")
         : radio.blocked
           ? t("Blocked", "Blokováno")
@@ -57,7 +111,7 @@ const radioPanel = (() => {
             : radio.paired
               ? id === "pi" ? t("Backup", "Záloha") : t("Stopped", "Zastaveno")
               : t("Set up", "Nastavit");
-      status.classList.toggle("running", !!(radio.active || radio.testing));
+      status.classList.toggle("running", !!(native || radio.active || radio.testing));
       button.append(title, status);
       button.onclick = () => {
         if (id === slot) return;
@@ -74,10 +128,15 @@ const radioPanel = (() => {
 
   return {
     render,
+    view,
     get slot() {
       return slot || "pi";
     },
     select(s) {
+      if (s.route === "native") {
+        slot = "pi";
+        return s.slot !== "pi";
+      }
       if (slot) return false;
       slot = ["usb1", "usb2"].find((id) => s.radios?.[id]?.active) || "pi";
       return slot !== "pi";

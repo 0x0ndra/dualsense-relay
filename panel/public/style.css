@@ -953,3 +953,54 @@ dialog::backdrop {
   color: var(--lime);
   cursor: default;
 }
+
+#radios.players button {
+  justify-content: flex-start;
+  display: grid;
+  grid-template-columns: auto 1fr auto auto;
+  text-align: left;
+  column-gap: 12px;
+  font-variant-numeric: tabular-nums;
+}
+#radios.players i svg {
+  width: 23px;
+  height: 23px;
+}
+#radios.players button[aria-pressed="true"] i {
+  color: var(--lime);
+}
+#radios.players span {
+  color: var(--muted);
+  font-size: 12px;
+}
+#radios.players small {
+  justify-self: end;
+}
+@media (max-width: 580px) {
+  #radios.players button {
+    padding: 9px 10px;
+    grid-template-columns: auto 1fr;
+    column-gap: 8px;
+  }
+  #radios.players span { display: none; }
+  #radios.players i {
+    grid-row: span 2;
+  }
+  #radios.players small {
+    justify-self: start;
+  }
+  .game-route > strong {
+    display: none;
+  }
+  .game-route > div {
+    width: 100%;
+    gap: 1px;
+  }
+  .game-route button {
+    flex: 1 1 auto;
+    font-size: clamp(10px, 3.05vw, 12px);
+    padding-inline: 3px;
+    justify-content: center;
+    white-space: nowrap;
+  }
+}

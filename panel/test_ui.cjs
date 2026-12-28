@@ -72,7 +72,7 @@ async function check(browser, lang, width) {
     const { action, mac, slot } = route.request().postDataJSON();
     state.slot = slot;
     if (action === "status") return route.fulfill({ json: state });
-    if (action === "onboard" || action === "automatic") {
+    if (["onboard", "automatic", "native"].includes(action)) {
       state.route = action;
       state.job = { action, step: "done" };
       return route.fulfill({ json: { ok: true } });
@@ -239,6 +239,70 @@ async function check(browser, lang, width) {
       assert.deepEqual(actions.slice(-2), [["testStart", "pi"], ["testStop", "pi"]]);
       assert.equal(state.active, true);
     }
+    // Synthetic input streams stay open until the browser switches controllers.
+    await page.addInitScript(() => {
+      const http = window.fetch;
+      window.fetch = (url, opts) => {
+        const req = opts?.body && JSON.parse(opts.body);
+        if (req?.action !== "inputs") return http(url, opts);
+        const data = req.player === 2
+          ? [128, 128, 128, 128, 0, 0, 72, 0, 0, 0]
+          : [128, 128, 128, 128, 0, 0, 40, 0, 0, 0];
+        const mapped = [req.player === 2 ? 2 : 1, 0, 0, 0, 8, 128, 0, 8, 128, 20];
+        const bytes = new TextEncoder().encode("data: " + JSON.stringify(req.preview ? data.concat(mapped) : data) + "\n\n");
+        const stream = new ReadableStream({
+          start(control) {
+            control.enqueue(bytes);
+            const timer = setInterval(() => control.enqueue(bytes), 150);
+            opts.signal.addEventListener("abort", () => { clearInterval(timer); control.close(); });
+          },
+        });
+        return Promise.resolve(new Response(stream, { headers: { "Content-Type": "text/event-stream" } }));
+      };
+    });
+    Object.assign(state, {
+      route: "native", nativeAvailable: true, active: true, padUp: true, consoleUp: true,
+      pads: ["Pad", "Second"], consoleLinks: { usb1: true, usb2: true }, buttonDelays: null,
+      players: [
+        { index: 0, connected: true, charging: false, battery: 80, gaps: [2.50, 2.50] },
+        { index: 1, connected: true, charging: false, battery: 60, gaps: [4, 4] },
+      ],
+    });
+    const mutations = actions.length;
+    await page.goto("https://relay.invalid/?slot=pi");
+    await page.locator('.hero [data-press="cross"].lit').waitFor();
+    assert.equal(await page.locator("#rate").innerText(), "400 Hz");
+    await page.locator('[data-player="2"]').click();
+    await page.locator('.hero [data-press="circle"].lit').waitFor();
+    assert.equal(await page.locator('.hero [data-press="cross"].lit').count(), 0);
+    assert.equal(await page.locator("#rate").innerText(), "250 Hz");
+    assert.match(await page.locator("#battery").innerText(), /60/);
+    assert.match(await page.locator("#consoleHint").innerText(), /2 × Switch 2 Pro/);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+    await page.locator('nav a[href="#map"]').click();
+    await page.locator('#map.pro2 .ds [data-press="circle"].lit').waitFor();
+    await page.locator('.pro [data-press="circle"].lit').waitFor({ state: "attached" });
+    if (width <= 820) await page.locator('.map-switch [data-side="pro"]').click();
+    await page.locator('.pro [data-press="circle"].lit').waitFor();
+    if (width <= 820) await page.locator('.map-switch [data-side="ds"]').click();
+    await page.locator('[data-player="1"]').click();
+    await page.locator('.ds [data-press="cross"].lit').waitFor();
+    const misaligned = await page.evaluate(() => {
+      const failures = [];
+      for (const board of document.querySelectorAll(".map-pad")) {
+        if (!board.clientWidth) continue;
+        for (const light of board.querySelectorAll("[data-press]")) {
+          const key = light.dataset.press;
+          const hit = board.querySelector('[data-key="' + key + '"]').getBoundingClientRect();
+          const point = new DOMPoint(0, 0).matrixTransform(light.getScreenCTM());
+          const offset = Math.hypot(point.x - hit.x - hit.width / 2, point.y - hit.y - hit.height / 2);
+          if (offset > 0.5) failures.push([key, offset]);
+        }
+      }
+      return failures;
+    });
+    assert.deepEqual(misaligned, []);
+    assert.equal(actions.length, mutations);
     assert.deepEqual(errors, []);
     console.log("OK", lang, width);
   } catch (e) {

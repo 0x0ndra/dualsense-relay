@@ -12,10 +12,10 @@ index 047b19f..ceb3c80 100644
  executable('pcble2gamepad-joycon2-backend',
    ['src/jc2-backend.c', 'poc/control.c', 'src/ipc.c'],
 diff --git a/poc/meson.build b/poc/meson.build
-index 78b84eb..d6089b9 100644
+index 78b84eb..30b5b05 100644
 --- a/poc/meson.build
 +++ b/poc/meson.build
-@@ -2,5 +2,21 @@ project('pcble2gamepad-pro-poc', 'c', default_options: ['c_std=c11', 'warning_le
+@@ -2,5 +2,30 @@ project('pcble2gamepad-pro-poc', 'c', default_options: ['c_std=c11', 'warning_le
  gio = dependency('gio-unix-2.0')
  bt = dependency('bluez')
  json = dependency('json-glib-1.0')
@@ -38,6 +38,15 @@ index 78b84eb..d6089b9 100644
 +shared_library('relay-pro2', ['pro2.c', 'ds-wire.c'], name_prefix: '')
 +test('pro2', executable('test-pro2', ['test-pro2.c', 'pro2.c', 'ds-wire.c'],
 +  c_args: ['-UNDEBUG']))
++
++executable('relay-pro2',
++  ['../src/jc2-backend.c', '../src/jc2.c', 'control.c', '../src/ipc.c', 'pro2-ble.c', 'pro2-crypt.c',
++   'pro2-link.c', 'pro2.c', 'ds-wire.c', 'ds-pacer.c', 'ds-source.c', 'link-tune.c'],
++  dependencies: [gio, bt, json])
++test('pro2-ble', executable('test-pro2-ble',
++  ['test-pro2-ble.c', '../src/jc2.c', 'pro2-ble.c', 'pro2-crypt.c', 'pro2-link.c', 'pro2.c',
++   'ds-wire.c', 'ds-pacer.c', 'ds-source.c', 'link-tune.c'],
++  c_args: ['-UNDEBUG'], dependencies: [gio, bt]))
 diff --git a/poc/pro-controller.c b/poc/pro-controller.c
 index c2da0d1..0d0b9b4 100644
 --- a/poc/pro-controller.c
@@ -544,3 +553,564 @@ index 40decf0..b5e0b1b 100755
  if [[ $profile == pro ]]; then
      backend_options+=(
          --body-color "$body_color"
+diff --git a/src/jc2-backend.c b/src/jc2-backend.c
+index 42ce86e..4c3ff33 100644
+--- a/src/jc2-backend.c
++++ b/src/jc2-backend.c
+@@ -13,6 +13,8 @@
+  */
+ #include "jc2.h"
+ #include "../poc/control.h"
++#include "../poc/pro2-ble.h"
++#include "../poc/pro2-link.h"
+ #include <bluetooth/bluetooth.h>
+ #include <bluetooth/hci.h>
+ #include <bluetooth/hci_lib.h>
+@@ -45,8 +47,9 @@ typedef struct {
+     unsigned tx_packets, rx_packets;
+     gboolean encrypted;
+     /* Flow control */
+-    uint16_t acl_mtu;
+-    int acl_credits;
++    uint16_t acl_mtu, le_tx;
++    gboolean whole_frames, waking, home_held;
++    int acl_credits, acl_total;
+     GQueue tx;
+     int command_credits;
+     GQueue commands;
+@@ -63,10 +66,15 @@ typedef struct {
+     gint64 release_at;
+     GMainLoop *loop;
+     gboolean mtu_warned;
+-    unsigned reports_sent, completed;
++    unsigned reports_sent, completed, rumbles;
+     int wheel_reports, wheel_direction;
++    const char *source, *source_adapter;
++    uint8_t lights;
+ } Backend;
+ 
++/* The DualSense source reports through hooks without a context argument. */
++static Backend *native;
++
+ static void logf_event(Backend *b, const char *event, const char *format, ...) G_GNUC_PRINTF(3, 4);
+ static void logf_event(Backend *b, const char *event, const char *format, ...)
+ {
+@@ -77,7 +85,7 @@ static void logf_event(Backend *b, const char *event, const char *format, ...)
+     GDateTime *now = g_date_time_new_now_utc();
+     char *timestamp = g_date_time_format_iso8601(now);
+     g_print("%s [JC2-%s hci%d] %s %s\n", timestamp,
+-            b->side == JC2_LEFT ? "L" : "R", b->device_id, event, detail);
++            b->side == JC2_LEFT ? "L" : b->side == JC2_PRO ? "PRO" : "R", b->device_id, event, detail);
+     g_free(timestamp);
+     g_date_time_unref(now);
+     if (b->control)
+@@ -222,7 +230,10 @@ static void l2cap_send(Backend *b, uint16_t cid, const uint8_t *data, size_t len
+     memcpy(frame + 4, data, length);
+     size_t total = 4 + length, offset = 0;
+     while (offset < total) {
+-        size_t chunk = MIN((size_t)b->acl_mtu, total - offset);
++        /* RTL8761B reports 27-byte LE buffers but carries a whole frame once
++         * the data length extension is negotiated. */
++        size_t limit = b->whole_frames ? MAX(b->acl_mtu, b->le_tx) : b->acl_mtu;
++        size_t chunk = MIN(limit, total - offset);
+         uint8_t packet[5 + 1024];
+         uint16_t flags = offset == 0 ? 0x0000 : 0x1000; /* first / continuation */
+         packet[0] = HCI_ACLDATA_PKT;
+@@ -270,6 +281,18 @@ static void save_key(Backend *b)
+     logf_event(b, "pairing_saved", "path=%s", b->key_path);
+ }
+ 
++/* The panel cannot ask BlueZ about a controller it no longer sees. */
++static void mark_console(gboolean up)
++{
++    const char *path = g_getenv("RELAY_CONSOLE_FILE");
++    if (!path)
++        return;
++    if (up)
++        g_file_set_contents(path, "1", 1, NULL);
++    else
++        unlink(path);
++}
++
+ /* ---------- Advertising ---------- */
+ 
+ static void start_advertising(Backend *b, gboolean synchronous)
+@@ -284,6 +307,8 @@ static void start_advertising(Backend *b, gboolean synchronous)
+     data[0] = 31;
+     gboolean host = b->reconnect && b->stored;
+     jc2_advertising_data(b->side, host ? b->stored_peer : NULL, data + 1);
++    if (host && b->waking)
++        data[1 + 16] = 0x81; /* asks a sleeping console to wake */
+     uint8_t enable = 1;
+     if (synchronous) {
+         sync_simple(b, OGF_LE_CTL, OCF_LE_SET_ADVERTISING_PARAMETERS, params, sizeof(params));
+@@ -301,7 +326,60 @@ static void start_advertising(Backend *b, gboolean synchronous)
+         hex = next;
+     }
+     logf_event(b, "advertising", "side=%s mode=%s data=%s",
+-               b->side == JC2_LEFT ? "left" : "right", host ? "reconnect" : "pairing", hex);
++               b->side == JC2_LEFT ? "left" : b->side == JC2_PRO ? "pro" : "right",
++               host ? (b->waking ? "wake" : "reconnect") : "pairing", hex);
++}
++
++static gboolean wake_expired(gpointer data)
++{
++    Backend *b = data;
++    if (!b->waking)
++        return G_SOURCE_REMOVE;
++    b->waking = FALSE;
++    if (b->connected)
++        return G_SOURCE_REMOVE;
++    uint8_t off = 0;
++    async_command(b, OGF_LE_CTL, OCF_LE_SET_ADVERTISE_ENABLE, &off, 1);
++    start_advertising(b, FALSE);
++    return G_SOURCE_REMOVE;
++}
++
++/* Like a real controller: HOME pressed while the console is away wakes it.
++ * The wake request lasts a few seconds so a sleeping console is not woken
++ * again by a later reconnect. */
++static void wake_on_home(Backend *b, gint64 now)
++{
++    if (b->connected) {
++        b->home_held = TRUE; /* a press that reached the console is not a wake */
++        return;
++    }
++    uint8_t report[JC2_REPORT_SIZE];
++    gboolean home = pro2_link_report(0, now, report) && (report[4] & 1);
++    gboolean pressed = home && !b->home_held;
++    b->home_held = home;
++    if (!pressed || b->connected || b->waking || !b->reconnect || !b->stored)
++        return;
++    b->waking = TRUE;
++    uint8_t off = 0;
++    async_command(b, OGF_LE_CTL, OCF_LE_SET_ADVERTISE_ENABLE, &off, 1);
++    start_advertising(b, FALSE);
++    g_timeout_add_seconds(5, wake_expired, b);
++}
++
++/* A native Pro 2 is visible to the console only while its DualSense is connected. */
++static void source_ready(void)
++{
++    start_advertising(native, FALSE);
++}
++
++static void source_closed(void)
++{
++    g_main_loop_quit(native->loop);
++}
++
++static void source_log(const char *event, const char *detail)
++{
++    logf_event(native, event, "%s", detail ? detail : "");
+ }
+ 
+ /* ---------- Link events ---------- */
+@@ -327,6 +405,8 @@ static void connection_complete(Backend *b, uint8_t status, uint16_t handle, uin
+         return;
+     }
+     b->connected = TRUE;
++    b->waking = FALSE;
++    mark_console(TRUE);
+     b->handle = handle;
+     b->peer_type = peer_type;
+     memcpy(b->peer, peer, 6);
+@@ -353,6 +433,9 @@ static void disconnected(Backend *b, uint16_t handle, uint8_t reason)
+     b->connected = FALSE;
+     b->session.streaming = FALSE;
+     g_queue_clear_full(&b->tx, (GDestroyNotify)g_bytes_unref);
++    b->acl_credits = b->acl_total;
++    b->le_tx = 0;
++    mark_console(FALSE);
+     logf_event(b, "disconnected", "reason=0x%02x", reason);
+     update_control(b);
+     start_advertising(b, FALSE);
+@@ -416,8 +499,10 @@ static void handle_le_meta(Backend *b, const uint8_t *p, size_t length)
+             remote_parameter_request(b, p);
+         break;
+     case 0x07:
+-        if (length >= 10)
++        if (length >= 10) {
++            b->le_tx = get16(p + 2);
+             logf_event(b, "data_length", "tx=%u rx=%u", get16(p + 2), get16(p + 6));
++        }
+         break;
+     case 0x0c:
+         if (length >= 5)
+@@ -436,10 +521,12 @@ static void log_att(Backend *b, const char *direction, const uint8_t *pdu, size_
+     if (!b->verbose)
+         return;
+     /* Pairing key material (command 0x15) is never logged. */
+-    gboolean secret = length >= 3 + 17 + 1 && pdu[0] == 0x52 && pdu[3 + 17] == 0x15;
+-    secret = secret || (length >= 4 && pdu[0] == 0x1b && pdu[3] == 0x15);
++    size_t prefix = 3 + (b->side == JC2_PRO ? PRO2_BLE_PREFIX : 17);
++    size_t pad = 3 + (b->side == JC2_PRO ? PRO2_BLE_PAD : 0);
++    gboolean secret = length > prefix && pdu[0] == 0x52 && pdu[prefix] == 0x15;
++    secret = secret || (length > pad && pdu[0] == 0x1b && pdu[pad] == 0x15);
+     GString *s = g_string_new(NULL);
+-    size_t shown = secret ? MIN(length, (size_t)(pdu[0] == 0x52 ? 3 + 17 + 8 : 3 + 8)) : length;
++    size_t shown = secret ? MIN(length, (pdu[0] == 0x52 ? prefix : pad) + 8) : length;
+     for (size_t i = 0; i < shown; i++)
+         g_string_append_printf(s, "%02x", pdu[i]);
+     if (shown < length)
+@@ -452,8 +539,9 @@ static void handle_att(Backend *b, const uint8_t *pdu, size_t length)
+ {
+     uint8_t rsp[JC2_ATT_MAX];
+     log_att(b, "rx", pdu, length);
+-    if (length >= 4 && pdu[0] == 0x52 && get16(pdu + 1) == 0x0016 && length >= 3 + 17 + 8) {
+-        const uint8_t *f = pdu + 3 + 17;
++    size_t prefix = 3 + (b->side == JC2_PRO ? PRO2_BLE_PREFIX : 17);
++    if (length >= 4 && pdu[0] == 0x52 && get16(pdu + 1) == 0x0016 && length >= prefix + 8) {
++        const uint8_t *f = pdu + prefix;
+         logf_event(b, "nintendo_command", "cmd=0x%02x sub=0x%02x", f[0], f[3]);
+     }
+     size_t n = jc2_att_request(&b->session, pdu, length, rsp, sizeof(rsp));
+@@ -481,6 +569,14 @@ static void handle_att(Backend *b, const uint8_t *pdu, size_t length)
+         break;
+     }
+     b->session.last_event = JC2_EVENT_NONE;
++    if (b->source && b->session.sample) pro2_link_sample(b->session.sample);
++    b->session.sample = 0;
++    b->rumbles += b->session.rumble_fresh;
++    if (b->source && (b->session.rumble_fresh || b->session.lights != b->lights)) {
++        pro2_link_feedback(b->session.rumble_fresh ? b->session.rumble : NULL, b->session.lights);
++        b->session.rumble_fresh = FALSE;
++        b->lights = b->session.lights;
++    }
+     if (pdu[0] == 0x02)
+         logf_event(b, "mtu", "client=%u effective=%u", get16(pdu + 1), b->session.mtu);
+     update_control(b);
+@@ -658,6 +754,10 @@ static gboolean report_tick(gpointer data)
+ {
+     Backend *b = data;
+     gint64 now = g_get_monotonic_time();
++    if (b->source) {
++        pro2_link_poll(now);
++        wake_on_home(b, now);
++    }
+     if (b->control && pro_control_expired(b->control)) {
+         logf_event(b, "control", "desktop client stopped responding; exiting");
+         g_main_loop_quit(b->loop);
+@@ -678,16 +778,27 @@ static gboolean report_tick(gpointer data)
+         b->mtu_warned = TRUE;
+         return G_SOURCE_CONTINUE;
+     }
+-    Jc2Input input = {0};
+-    if (b->vertical)
+-        jc2_from_pro_frame_vertical(b->side, b->state.buttons, b->state.sticks, &input);
+-    else
+-        jc2_from_pro_frame(b->side, b->state.buttons, b->state.sticks, &input);
+-    apply_mouse(b, &input);
+     uint8_t pdu[3 + JC2_REPORT_SIZE];
+     pdu[0] = 0x1b;
+     put16(pdu + 1, JC2_HANDLE_INPUT);
+-    jc2_build_report(&b->session, &input, pdu + 3);
++    if (b->side == JC2_PRO) {
++        if (!pro2_link_report(b->session.features, now, pdu + 3))
++            return G_SOURCE_CONTINUE;
++        pdu[3] = b->session.sequence++;
++        static uint8_t shown[3];
++        if (b->verbose && memcmp(shown, pdu + 5, 3)) {
++            memcpy(shown, pdu + 5, 3);
++            logf_event(b, "buttons", "%02x%02x%02x", shown[0], shown[1], shown[2]);
++        }
++    } else {
++        Jc2Input input = {0};
++        if (b->vertical)
++            jc2_from_pro_frame_vertical(b->side, b->state.buttons, b->state.sticks, &input);
++        else
++            jc2_from_pro_frame(b->side, b->state.buttons, b->state.sticks, &input);
++        apply_mouse(b, &input);
++        jc2_build_report(&b->session, &input, pdu + 3);
++    }
+     l2cap_send(b, 0x0004, pdu, sizeof(pdu));
+     b->reports_sent++;
+     return G_SOURCE_CONTINUE;
+@@ -697,9 +808,9 @@ static gboolean status_tick(gpointer data)
+ {
+     Backend *b = data;
+     if (b->connected)
+-        logf_event(b, "link_status", "reports=%u acl_tx=%u acl_rx=%u completed=%u credits=%d queued=%u encrypted=%d",
++        logf_event(b, "link_status", "reports=%u acl_tx=%u acl_rx=%u completed=%u credits=%d queued=%u encrypted=%d rumble=%u lights=0x%02x",
+                    b->reports_sent, b->tx_packets, b->rx_packets, b->completed, b->acl_credits,
+-                   g_queue_get_length(&b->tx), b->encrypted);
++                   g_queue_get_length(&b->tx), b->encrypted, b->rumbles, b->lights);
+     return G_SOURCE_CONTINUE;
+ }
+ 
+@@ -784,6 +895,10 @@ static gboolean controller_setup(Backend *b)
+     put16(data_length, 251);
+     put16(data_length + 2, 2120);
+     sync_simple(b, OGF_LE_CTL, 0x0024, data_length, sizeof(data_length));
++    b->acl_total = b->acl_credits;
++    n = sizeof(reply);
++    b->whole_frames = sync_command(b, OGF_INFO_PARAM, 0x0001, NULL, 0, reply, &n) && n >= 7 &&
++                      get16(reply + 5) == 0x005d;
+     b->command_credits = 1;
+     g_autofree char *local = address_text(b->local);
+     logf_event(b, "controller_ready", "address=%s acl_mtu=%u acl_buffers=%d", local,
+@@ -820,8 +935,9 @@ static gboolean quit(gpointer data)
+ 
+ static void usage(void)
+ {
+-    g_printerr("Usage: pcble2gamepad-joycon2-backend <hciN|address> --side left|right "
+-               "[--desktop UID] [--reconnect] [--vertical] [--socket NAME] [--verbose]\n");
++    g_printerr("Usage: pcble2gamepad-joycon2-backend <hciN|address> --side left|right|pro "
++               "[--desktop UID] [--reconnect] [--vertical] [--socket NAME] [--verbose]\n"
++               "       --side pro requires --source-gamepad MAC --source-adapter hciN\n");
+ }
+ 
+ int main(int argc, char **argv)
+@@ -838,14 +954,18 @@ int main(int argc, char **argv)
+         else if (!strcmp(argv[i], "--verbose")) b.verbose = TRUE;
+         else if (!strcmp(argv[i], "--vertical")) b.vertical = TRUE;
+         else if (!strcmp(argv[i], "--socket") && i + 1 < argc) socket_name = argv[++i];
++        else if (!strcmp(argv[i], "--source-gamepad") && i + 1 < argc) b.source = argv[++i];
++        else if (!strcmp(argv[i], "--source-adapter") && i + 1 < argc) b.source_adapter = argv[++i];
+         else if (argv[i][0] != '-' && !adapter) adapter = argv[i];
+         else { usage(); return 2; }
+     }
+-    if (!adapter || !side || (strcmp(side, "left") && strcmp(side, "right"))) {
++    if (!adapter || !side || (strcmp(side, "left") && strcmp(side, "right") && strcmp(side, "pro")) ||
++        (!strcmp(side, "pro")) != (b.source && b.source_adapter)) {
+         usage();
+         return 2;
+     }
+-    b.side = !strcmp(side, "left") ? JC2_LEFT : JC2_RIGHT;
++    b.side = !strcmp(side, "left") ? JC2_LEFT : !strcmp(side, "pro") ? JC2_PRO : JC2_RIGHT;
++    native = &b;
+     b.device_id = resolve_adapter(adapter);
+     if (b.device_id < 0) {
+         g_printerr("Cannot resolve Bluetooth adapter %s\n", adapter);
+@@ -869,7 +989,8 @@ int main(int argc, char **argv)
+     g_queue_init(&b.tx);
+     g_queue_init(&b.commands);
+     b.loop = g_main_loop_new(NULL, FALSE);
+-    b.state.type = b.side == JC2_LEFT ? CONTROLLER_JOYCON_L : CONTROLLER_JOYCON_R;
++    b.state.type = b.side == JC2_LEFT ? CONTROLLER_JOYCON_L :
++                   b.side == JC2_PRO ? CONTROLLER_PRO : CONTROLLER_JOYCON_R;
+     memcpy(b.state.sticks, pro_neutral, sizeof(pro_neutral));
+     if (owner >= 0) {
+         g_autoptr(GError) error = NULL;
+@@ -882,28 +1003,37 @@ int main(int argc, char **argv)
+         }
+     }
+     int result = 1;
++    g_autofree char *local = NULL;
+     if (!controller_setup(&b))
+         goto done;
+-    g_autofree char *local = g_strdup_printf("%02x%02x%02x%02x%02x%02x", b.local[5], b.local[4],
++    local = g_strdup_printf("%02x%02x%02x%02x%02x%02x", b.local[5], b.local[4],
+                                              b.local[3], b.local[2], b.local[1], b.local[0]);
+     b.key_path = g_strdup_printf(KEY_DIR "/joycon2-%s-%s.key", local, side);
+     load_key(&b);
+     if (b.reconnect && !b.stored) {
+         logf_event(&b, "reconnect", "no saved console for this side; using pairing mode");
+-        b.reconnect = FALSE;
+     }
+     jc2_session_init(&b.session, b.side, b.local);
+-    start_advertising(&b, TRUE);
++    if (!b.source) {
++        start_advertising(&b, TRUE);
++    } else if (!pro2_link_open(b.source_adapter, b.source, &b.state, &b.release_at,
++                               source_log, source_ready, source_closed)) {
++        g_printerr("Cannot listen for the DualSense on %s\n", b.source_adapter);
++        goto done;
++    }
+     logf_event(&b, "ready", "Open Controllers > Change Grip/Order on the Switch 2");
+     update_control(&b);
+     g_unix_fd_add(b.fd, G_IO_IN | G_IO_ERR | G_IO_HUP, on_hci, &b);
+-    g_timeout_add(REPORT_INTERVAL_MS, report_tick, &b);
++    g_timeout_add(b.side == JC2_PRO ? 5 : REPORT_INTERVAL_MS, report_tick, &b);
+     g_timeout_add_seconds(3, status_tick, &b);
+     g_unix_signal_add(SIGINT, quit, &b);
+     g_unix_signal_add(SIGTERM, quit, &b);
+     g_main_loop_run(b.loop);
+     result = 0;
+ done:
++    if (b.source)
++        pro2_link_close();
++    mark_console(FALSE);
+     controller_release(&b);
+     logf_event(&b, "stopped", "adapter returned to the system");
+     pro_control_free(b.control);
+diff --git a/src/jc2.c b/src/jc2.c
+index 6499345..8161d90 100644
+--- a/src/jc2.c
++++ b/src/jc2.c
+@@ -1,6 +1,7 @@
+ #include "jc2.h"
+ #include "jc2-data.h"
+ #include "pairing.h"
++#include "../poc/pro2-ble.h"
+ #include <string.h>
+ 
+ /*
+@@ -20,7 +21,7 @@ typedef enum {
+ 
+ typedef enum {
+     ROLE_NONE, ROLE_CFG1, ROLE_CFG2, ROLE_CFG3, ROLE_EMPTY, ROLE_STUB,
+-    ROLE_COMMAND, ROLE_NOTIFY, ROLE_NAME, ROLE_APPEARANCE,
++    ROLE_COMMAND, ROLE_NOTIFY, ROLE_NAME, ROLE_APPEARANCE, ROLE_RUMBLE,
+ } Role;
+ 
+ struct Jc2Attr {
+@@ -68,7 +69,7 @@ struct Jc2Attr {
+     CCCD(0x000b, 0), VDESC(0x000c, UUID_DESC1), \
+     C128(0x000d, PROP_READ | PROP_NOTIFY, INPUT, ROLE_EMPTY), \
+     CCCD(0x000f, 1), VDESC(0x0010, UUID_DESC1), \
+-    C128(0x0011, PROP_WRITE_NR, W0012, ROLE_STUB), \
++    C128(0x0011, PROP_WRITE_NR, W0012, ROLE_RUMBLE), \
+     C128(0x0013, PROP_WRITE_NR, UUID_W0014, ROLE_STUB), \
+     C128(0x0015, PROP_WRITE_NR, W0016, ROLE_COMMAND), \
+     C128(0x0017, PROP_WRITE_NR, UUID_W0018, ROLE_STUB), \
+@@ -97,13 +98,18 @@ static const Jc2Attr right_db[] = DATABASE(
+     "fa19b0fb-cd1f-46a7-84a1-bbb09e00c149",
+     "65a724b3-f1e7-4a61-8078-a342376b27ff",
+     "640ca58e-0e88-410c-a7f3-426faf2b690b");
++static const Jc2Attr pro_db[] = DATABASE(
++    "7492866c-ec3e-4619-8258-32755ffcc0f8",
++    "cc483f51-9258-427d-a939-630c31f72b05",
++    "3dacbc7e-6955-40b5-8eaf-6f9809e8b379",
++    "506d9f7d-4278-4e95-a549-326ba77657e0");
+ 
+ #define DB_SIZE (sizeof(left_db) / sizeof(left_db[0]))
+ _Static_assert(sizeof(left_db) == sizeof(right_db), "both sides share one layout");
+ 
+ static const Jc2Attr *database(Jc2Side side)
+ {
+-    return side == JC2_LEFT ? left_db : right_db;
++    return side == JC2_LEFT ? left_db : side == JC2_PRO ? pro_db : right_db;
+ }
+ 
+ static const Jc2Attr *find(Jc2Side side, uint16_t handle)
+@@ -197,11 +203,13 @@ static int attr_read(const Jc2Session *s, const Jc2Attr *a, uint8_t *out, size_t
+         switch (a->role) {
+         case ROLE_CFG1: memcpy(tmp, cfg1_value, 7); n = 7; break;
+         case ROLE_CFG3:
+-            memcpy(tmp, s->side == JC2_LEFT ? cfg3_left : cfg3_right, 8);
++            memcpy(tmp, s->side == JC2_LEFT ? cfg3_left :
++                        s->side == JC2_PRO ? pro2_ble_cfg3 : cfg3_right, 8);
+             n = 8;
+             break;
+         case ROLE_NAME: {
+-            const char *name = s->side == JC2_LEFT ? "Joy-Con 2 (L)" : "Joy-Con 2 (R)";
++            const char *name = s->side == JC2_LEFT ? "Joy-Con 2 (L)" :
++                               s->side == JC2_PRO ? "Pro Controller" : "Joy-Con 2 (R)";
+             n = strlen(name);
+             memcpy(tmp, name, n);
+             break;
+@@ -334,7 +342,9 @@ static size_t read_by_type(const Jc2Session *s, const uint8_t *pdu, size_t lengt
+             this_entry = mtu - used;
+         }
+         entry = this_entry;
+-        put16(rsp + used, a->handle);
++        /* A genuine Pro 2 reports its two control values one handle lower. */
++        bool control = s->side == JC2_PRO && (a->role == ROLE_CFG1 || a->role == ROLE_CFG3);
++        put16(rsp + used, a->handle - control);
+         memcpy(rsp + used + 2, value, entry - 2);
+         used += entry;
+     }
+@@ -378,20 +388,36 @@ static size_t find_information(const Jc2Session *s, const uint8_t *pdu, size_t l
+ 
+ static void handle_write(Jc2Session *s, const Jc2Attr *a, const uint8_t *value, size_t length)
+ {
++    bool pro = s->side == JC2_PRO;
++    size_t prefix = pro ? PRO2_BLE_PREFIX : 17, pad = pro ? PRO2_BLE_PAD : 0;
++    if (pro && a->kind == KIND_VALUE && (a->role == ROLE_RUMBLE || a->role == ROLE_COMMAND) &&
++        length >= sizeof(s->rumble)) {
++        memcpy(s->rumble, value, sizeof(s->rumble));
++        s->rumble_fresh = true;
++    }
+     if (a->kind == KIND_CCCD && length >= 2) {
+         s->cccd[a->cccd] = get16(value);
++        /* A Pro 2 starts input with the report subscription, not with the feature mask. */
++        if (pro && a->cccd == 1) {
++            s->streaming = value[0] & 1;
++            if (s->streaming)
++                s->last_event = JC2_EVENT_STREAMING;
++        }
+     } else if (a->kind == KIND_VDESC && length && length <= sizeof(s->vendor_descriptor)) {
+         memcpy(s->vendor_descriptor, value, length);
+-    } else if (a->kind == KIND_VALUE && a->role == ROLE_COMMAND && length >= 17 + 8) {
+-        /* Rumble + command characteristic: 17-byte rumble prefix. */
++    } else if (a->kind == KIND_VALUE && a->role == ROLE_COMMAND && length >= prefix + 8) {
++        /* Rumble + command characteristic: the rumble prefix depends on the controller.
++         * A Pro 2 answers on the extended response characteristic behind zero padding. */
+         uint8_t *n = s->notify;
+-        size_t produced = jc2_command(s, value + 17, length - 17, n + 3,
+-                                      sizeof(s->notify) - 3);
++        memset(n + 3, 0, pad);
++        size_t produced = jc2_command(s, value + prefix, length - prefix, n + 3 + pad,
++                                      sizeof(s->notify) - 3 - pad);
+         if (produced) {
++            produced += pad;
+             if (produced + 3 > s->mtu)
+                 produced = s->mtu - 3;
+             n[0] = 0x1b;
+-            put16(n + 1, JC2_HANDLE_RESPONSE);
++            put16(n + 1, pro ? PRO2_BLE_REPLY : JC2_HANDLE_RESPONSE);
+             s->notify_length = produced + 3;
+         }
+     }
+@@ -508,7 +534,18 @@ size_t jc2_command(Jc2Session *s, const uint8_t *f, size_t length,
+     out[0] = command; out[1] = 0x01; out[2] = 0x01; out[3] = sub;
+     out[4] = 0x10; out[5] = 0x78; out[6] = 0x00; out[7] = 0x00;
+ 
+-    if (command == 0x07 && sub == 0x01) {
++    if (command == 0x0c && sub == 0x04 && payload_length)
++        s->features = payload[0];
++    if (command == 0x09 && sub == 0x07 && payload_length)
++        s->lights = payload[0];
++    if (command == 0x0a && sub == 0x02 && payload_length)
++        s->sample = payload[0];
++    int fixed = s->side == JC2_PRO
++        ? pro2_ble_command(s->controller_address, command, sub, payload, payload_length, rsp, 96)
++        : -1;
++    if (fixed >= 0) {
++        n = (size_t)fixed;
++    } else if (command == 0x07 && sub == 0x01) {
+         rsp[0] = 0x00; n = 1;
+     } else if (command == 0x02 && sub == 0x04 && payload_length >= 7) {
+         uint32_t address = payload[4] | payload[5] << 8 | (uint32_t)payload[6] << 16;
+@@ -601,6 +638,8 @@ void jc2_session_init(Jc2Session *s, Jc2Side side, const uint8_t address[6])
+     s->side = side;
+     memcpy(s->controller_address, address, 6);
+     s->mtu = 23;
++    if (side == JC2_PRO)
++        return;
+     const uint8_t *spi = side == JC2_LEFT ? JC2_LEFT_SPI_013000 : JC2_RIGHT_SPI_013000;
+     memcpy(s->body_color, spi + 33, 3);
+     memcpy(s->button_color, spi + 36, 3);
+@@ -636,7 +675,7 @@ void jc2_advertising_data(Jc2Side side, const uint8_t *host, uint8_t out[31])
+         0x66, 0x20, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0f,
+     };
+     memcpy(out, base, 31);
+-    out[12] = side == JC2_LEFT ? 0x67 : 0x66;
++    out[12] = side == JC2_LEFT ? 0x67 : side == JC2_PRO ? 0x69 : 0x66;
+     /* Manufacturer data starts at out[5]; host address lives at offset 0x0c. */
+     if (host)
+         memcpy(out + 5 + 0x0c, host, 6);
+diff --git a/src/jc2.h b/src/jc2.h
+index 1b168d8..042328f 100644
+--- a/src/jc2.h
++++ b/src/jc2.h
+@@ -10,7 +10,7 @@
+ #include <stddef.h>
+ #include <stdint.h>
+ 
+-typedef enum { JC2_LEFT = 0, JC2_RIGHT = 1 } Jc2Side;
++typedef enum { JC2_LEFT = 0, JC2_RIGHT = 1, JC2_PRO = 2 } Jc2Side;
+ 
+ /* Report button bits (little-endian 16-bit field at report offset 2). */
+ #define JC2_L_DOWN    0x0001
+@@ -70,6 +70,9 @@ typedef struct {
+     uint8_t vendor_descriptor[2];
+     uint16_t cccd[8];
+     uint8_t body_color[3], button_color[3];
++    /* Console state a Pro 2 source mirrors: enabled features, player lights, rumble. */
++    uint8_t features, lights, sample, rumble[33];
++    bool rumble_fresh;
+     Jc2Event last_event;
+     /* Outgoing notification produced by a write, if any. */
+     uint8_t notify[JC2_ATT_MAX];

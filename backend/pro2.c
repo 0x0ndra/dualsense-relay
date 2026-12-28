@@ -41,29 +41,101 @@ static int16_t gyro(int raw) {
            precise < -32768 ? -32768 : (int16_t)precise;
 }
 
-/* One tick is 1250 us. Carry fractional ticks between reports. A long pause
- * starts a fresh interval instead of integrating stale rotation. */
+/* Switch 1 gyro counts to radians per second. */
+static const float RADIANS = 936.0f / 13371.0f * 0.01745329252f;
+
+/* A resting gyro still reports a few counts. Learn that offset while the pad
+ * lies still so the orientation does not drift. */
+static void settle(Pro2 *s, const int16_t *rate) {
+    bool calm = true;
+    for (unsigned i = 0; i < 3; ++i) {
+        int change = rate[i] - s->before[i];
+        s->before[i] = rate[i];
+        if (change < -6 || change > 6 || rate[i] < -40 || rate[i] > 40) calm = false;
+    }
+    s->still = calm ? s->still + 1 : 0;
+    if (s->still < 32) return;
+    for (unsigned i = 0; i < 3; ++i) s->bias[i] += ((float)rate[i] - s->bias[i]) / 64;
+}
+
+/* Body-frame step of q' = q * omega / 2, renormalised without a square root. */
+static void rotate(float q[4], const float w[3], float seconds) {
+    float x = q[0], y = q[1], z = q[2], r = q[3], h = seconds / 2;
+    q[0] += h * (r * w[0] + y * w[2] - z * w[1]);
+    q[1] += h * (r * w[1] - x * w[2] + z * w[0]);
+    q[2] += h * (r * w[2] + x * w[1] - y * w[0]);
+    q[3] += h * (-x * w[0] - y * w[1] - z * w[2]);
+    float n = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
+    float fix = 1.5f - 0.5f * n;
+    fix *= 1.5f - 0.5f * n * fix * fix;
+    for (unsigned i = 0; i < 4; ++i) q[i] *= fix;
+}
+
+static uint32_t slot(float value, float range) {
+    float scaled = (value * 0.70710678f + 0.5f) * range;
+    if (scaled <= 0) return 0;
+    return scaled >= range - 1 ? (uint32_t)range - 1 : (uint32_t)(scaled + 0.5f);
+}
+
+/* The largest of w, x, y, z is left out and the other three follow in cyclic
+ * order. The choice only moves when a sent component would leave its range. */
+static void orientation(Pro2 *s, uint8_t *p) {
+    const float wire[4] = {s->turn[3], s->turn[0], s->turn[1], s->turn[2]};
+    unsigned out = s->chart & 3;
+    bool outside = false;
+    for (unsigned i = 0; i < 4; ++i) {
+        float size = wire[i] < 0 ? -wire[i] : wire[i];
+        if (i != out && size > 0.70710678f) outside = true;
+    }
+    for (unsigned i = 0; outside && i < 4; ++i)
+        if (wire[i] * wire[i] > wire[out] * wire[out]) out = i;
+    s->chart = out;
+    float sign = wire[out] < 0 ? -1 : 1;
+    uint32_t a = slot(wire[(out + 1) & 3] * sign, 67108864.0f);
+    uint32_t b = slot(wire[(out + 2) & 3] * sign, 33554432.0f);
+    uint32_t c = slot(wire[(out + 3) & 3] * sign, 16777216.0f) | out << 24;
+    le32(p + 5, a);
+    le32(p + 9, b);
+    p[13] = (uint8_t)c;
+    p[14] = (uint8_t)(c >> 8);
+    p[15] = (uint8_t)(c >> 16);
+    p[4] = (uint8_t)(c >> 24);
+}
+
+/* One tick is 1250 us. A long pause adds no rotation. Axes turn from the
+ * Switch 1 frame to the Pro 2 frame: pitch, roll, yaw. Layout and scale follow
+ * notsosaelin/PicoSwitch2 (Apache-2.0), verified there on a console. */
 static void motion30(Pro2 *s, const DsInput *in, uint32_t stamp, uint8_t *p) {
     uint32_t dt = stamp - s->last_us; /* unsigned subtraction handles rollover */
-    unsigned ticks = 1;
-    if (s->tracking && dt <= 18000) {
-        dt += s->remainder;
-        ticks = dt / 1250;
-        s->remainder = dt % 1250;
-    } else {
-        s->remainder = 0;
-    }
+    if (!s->tracking || dt > 100000) dt = 0;
+    if (!s->tracking && !s->turn[0] && !s->turn[1] && !s->turn[2]) s->turn[3] = 1;
     s->tracking = true;
     s->last_us = stamp;
+    settle(s, in->motion + 3);
+    const float rate[3] = {
+        -((float)in->motion[4] - s->bias[1]) * RADIANS,
+        ((float)in->motion[3] - s->bias[0]) * RADIANS,
+        ((float)in->motion[5] - s->bias[2]) * RADIANS,
+    };
+    for (uint32_t left = dt; left;) {
+        uint32_t step = left > 4000 ? 4000 : left;
+        rotate(s->turn, rate, (float)step / 1000000.0f);
+        left -= step;
+    }
+    unsigned ticks = (dt + 625) / 1250;
+    ticks = ticks < 1 ? 1 : ticks > 15 ? 15 : ticks;
     s->tick = (s->tick + ticks) & 4095u;
+    memset(p, 0, 30);
     p[0] = (uint8_t)s->tick;
     p[1] = (uint8_t)((s->tick >> 8) | (ticks << 4));
+    p[3] = 0x0c;
+    orientation(s, p);
+    const int32_t force[3] = {-in->motion[1], in->motion[0], in->motion[2]};
     for (unsigned i = 0; i < 3; ++i) {
-        int64_t change = (int64_t)in->motion[3+i] * ticks * 936 * INT64_C(4294967296);
-        s->phase[i] += (uint32_t)(change / (INT64_C(13371) * 360 * 800));
-        le32(p + 4 + 4*i, s->phase[i]);
-        le32(p + 16 + 4*i, (uint32_t)in->motion[i] << 16);
+        int64_t scaled = (int64_t)force[i] * 68963;
+        le32(p + 16 + 4 * i, (uint32_t)(scaled > INT32_MAX ? INT32_MAX : scaled < INT32_MIN ? INT32_MIN : scaled));
     }
+    p[29] = 2;
 }
 
 /* Two groups of three subframes. Keep each band's peak across both sides.

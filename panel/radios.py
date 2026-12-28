@@ -275,6 +275,10 @@ def onboard_only():
     return (ETC / "onboard-only").is_file()
 
 
+def native_route():
+    return (ETC / "native").is_file()
+
+
 def launch(mode, slot):
     radio = profiles(inventory())[slot]
     if mode == "wait":
@@ -285,7 +289,7 @@ def launch(mode, slot):
         return 1
     if mode == "fixed" and radio.hci != radio.config().get("ADAPTER"):
         return 1
-    if slot in USB and onboard_only():
+    if native_route() or (slot in USB and onboard_only()):
         return 1
     if (input_directory(slot) / "ready").is_file():
         return 1

@@ -8,8 +8,10 @@ typedef struct {
     DsControls controls;
     uint32_t count;
     unsigned deadzone;
-    uint32_t last_us, phase[3];
-    unsigned tick, remainder;
+    uint32_t last_us;
+    float turn[4], bias[3]; /* orientation x y z w, resting gyro offset */
+    int16_t before[3];
+    unsigned tick, still, chart;
     bool tracking;
 } Pro2;
 

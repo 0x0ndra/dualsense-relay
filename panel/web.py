@@ -131,12 +131,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if req["action"] == "inputs":
                     slot = req.get("slot", "pi")
                     preview = req.get("preview", False)
+                    player = req.get("player", 1)
+                    if (
+                        type(player) is not int
+                        or player not in (1, 2)
+                        or (player == 2 and slot != "pi")
+                    ):
+                        raise ValueError()
                     if type(preview) is not bool:
                         raise ValueError()
                     if slot not in ("pi", "usb1", "usb2") or req.keys() - {
                         "action",
                         "slot",
                         "preview",
+                        "player",
                     }:
                         raise ValueError()
                     if not handoff(
@@ -146,6 +154,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         lambda: peer == ADMIN or peer in clients(),
                         slot,
                         preview,
+                        player,
                     ):
                         return self.reply(503, {})
                     return

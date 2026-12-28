@@ -12,7 +12,7 @@ Use a wireless DualSense on a Nintendo Switch 2 with a Raspberry Pi 5. The Pi ha
 
 *Dashboard preview with simulated data. The graphs show report spacing and time spent processing button changes on the Pi. End-to-end game latency requires a separate measurement.*
 
-**Development branch** · [Switch 2 Pro input preview](docs/pro2.md) includes a separate C, GL and GR layout and a two-minute DualSense test on the idle Pi or either BT500. Use **Gameplay → Pi only** to restore onboard play. The console connection still uses the original Pro Controller profile.
+**Development branch** · [Switch 2 Pro input preview](docs/pro2.md) includes a separate C, GL and GR layout and a two-minute DualSense test on the idle Pi or either BT500. Use **Gameplay → Pi only** to restore onboard play. The console connection uses the original Pro Controller profile by default. With one BT500 per controller, [native Switch 2 Pro mode](docs/native.md) connects up to two DualSense pads as Pro Controller 2.
 
 ## What it does
 

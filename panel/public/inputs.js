@@ -3,7 +3,6 @@ const padPreview = (() => {
   const cs = document.documentElement.lang === "cs";
   const hero = document.querySelector(".hero");
   const map = document.querySelector(".map-stage");
-  const photo = hero.querySelector("img.pad").src.endsWith("dualsense.png");
   const radio = document.querySelector("#radio").parentElement;
   const hat = [1, 3, 2, 6, 4, 12, 8, 9];
   const directions = ["up", "right", "down", "left"];
@@ -26,6 +25,7 @@ const padPreview = (() => {
   ];
   let enabled = true,
     online = false,
+    player = 1,
     settings = {},
     streaming,
     retry,
@@ -78,94 +78,39 @@ const padPreview = (() => {
 
   function drawing(side) {
     const main = side === "hero",
-      pro = side === "pro",
-      real = photo && !pro;
+      pro = side === "pro";
     const host = main ? hero : map.querySelector("." + side + " .map-pad");
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("class", "pad-overlay " + (main ? "pad" : "diagram"));
     svg.setAttribute("aria-hidden", "true");
-    svg.setAttribute("viewBox", "0 0 " + (main ? (real ? "1200 675" : "900 510") : "620 460"));
-    const transform =
-      main || pro ? "" : real ? "translate(-181.35 10.35) scale(.81892 .78370)" : "translate(-140 0)";
-    const faces = real ? [825, 233, 53, 24] : pro ? [490, 180, 43, 20] : [635, 204, 36, 17];
-    const pad = real ? [375, 233, 38] : pro ? [211, 275, 34] : [265, 204, 31];
-    const sticks = real
-      ? [
-          [485, 331, 44],
-          [715, 331, 44],
-        ]
-      : pro
-        ? [
-            [125, 188, 38],
-            [407, 275, 38],
-          ]
-        : [
-            [359, 267, 36],
-            [541, 267, 36],
-          ];
-    const extras = real
-      ? [
-          [431, 154],
-          [769, 154],
-          [600, 325],
-          [600, 370],
-        ]
-      : pro
-        ? [
-            [218, 141],
-            [403, 141],
-            [365, 201],
-            [255, 201],
-          ]
-        : [
-            [318, 140],
-            [582, 140],
-            [450, 267],
-            [450, 298],
-          ];
+    const size = main ? padArt.sourceSize : padArt.mapSize;
+    svg.setAttribute("viewBox", "0 0 " + size.join(" "));
+    svg.setAttribute("preserveAspectRatio", main ? "xMidYMid meet" : "none");
+    const point = (key) => padArt.position(side, key);
+    const sticks = [point("ls"), point("rs")];
     let art =
       '<defs><radialGradient id="rubber-' +
       side +
       '" cx=".4" cy=".35" r=".72"><stop stop-color="#42464e"/><stop offset=".76" stop-color="#202328"/><stop offset="1" stop-color="#090a0d"/></radialGradient></defs>';
-    art += '<g transform="' + transform + '">';
-    const dot = (id, x, y, r, symbol = "") => {
-      art +=
-        '<g class="input-light" data-press="' +
-        id +
-        '" transform="translate(' +
-        x +
-        " " +
-        y +
-        ')"><circle r="' +
-        r +
-        '"/>';
-      if (symbol) art += '<text y="' + r * 0.41 + '" font-size="' + r * 1.25 + '">' + symbol + "</text>";
+    const symbols = pro
+      ? { triangle: "X", circle: "A", cross: "B", square: "Y" }
+      : { triangle: "M0 -10 L11 8 H-11 Z", circle: "M10 0a10 10 0 1 1-20 0a10 10 0 1 1 20 0",
+          cross: "M-8 -8L8 8M-8 8L8 -8", square: "M-8 -8H8V8H-8Z" };
+    for (const id of [...Object.keys(symbols), ...directions, "create", "options", "ps", "touch",
+      ...(pro ? [] : ["mute", "padleft", "padright"])]) {
+      const [x, y, r] = point(id);
+      art += `<g class="input-light" data-press="${id}" transform="translate(${x} ${y}) scale(${r / 20})">`;
+      if (id === "mute")
+        art += '<rect x="-21" y="-6" width="42" height="12" rx="6"/>';
+      else if (!pro && (id === "create" || id === "options"))
+        art += `<rect x="-11" y="-21" width="22" height="42" rx="11" transform="rotate(${id === "create" ? -15 : 15})"/>`;
+      else art += '<circle r="20"/>';
+      if (symbols[id]) art += pro
+        ? `<text y="8.2" font-size="25">${symbols[id]}</text>`
+        : `<path d="${symbols[id]}" fill="none" stroke="#102333" stroke-width="2.7" stroke-linejoin="round" stroke-linecap="round"/>`;
+      if (directions.includes(id))
+        art += `<path d="M0 -10L10 6H-10Z" fill="#102333" stroke="none" transform="rotate(${directions.indexOf(id) * 90})"/>`;
       art += "</g>";
-    };
-    const [fx, fy, step, r] = faces;
-    for (const [i, [dx, dy]] of [
-      [0, -1],
-      [1, 0],
-      [0, 1],
-      [-1, 0],
-    ].entries()) {
-      dot(
-        ["triangle", "circle", "cross", "square"][i],
-        fx + dx * step,
-        fy + dy * step,
-        r,
-        (pro ? ["X", "A", "B", "Y"] : ["△", "○", "×", "□"])[i],
-      );
-      dot(directions[i], pad[0] + dx * pad[2], pad[1] + dy * pad[2], pro ? 15 : real ? 20 : 14);
-    }
-    extras.forEach(([x, y], i) =>
-      dot(["create", "options", "ps", pro ? "touch" : "mute"][i], x, y, real ? 17 : 14),
-    );
-    if (!pro) {
-      const cx = real ? 600 : 450;
-      ["padleft", "touch", "padright"].forEach((key, i) =>
-        dot(key, cx + (i - 1) * (real ? 83 : 57), real ? 182 : 152, real ? 25 : 18),
-      );
     }
     for (const [i, [x, y, radius]] of sticks.entries()) {
       const key = i ? "rs" : "ls";
@@ -203,7 +148,7 @@ const padPreview = (() => {
       }
       host.append(meters);
     }
-    svg.innerHTML = art + "</g>";
+    svg.innerHTML = art;
 
     svg.style.display = "none";
     host.append(svg);
@@ -354,7 +299,7 @@ const padPreview = (() => {
       const response = await fetch("/api", {
         method: "POST",
         headers: { "X-Relay": "1", "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "inputs", slot: radioPanel.slot, preview: pro2.enabled }),
+        body: JSON.stringify({ action: "inputs", slot: radioPanel.slot, preview: pro2.enabled, player }),
         signal: ctrl.signal,
         cache: "no-store",
       });
@@ -416,6 +361,10 @@ const padPreview = (() => {
   window.addEventListener("pageshow", sync);
   return {
     update(s) {
+      if (player !== (s.player || 1)) {
+        stop();
+        player = s.player || 1;
+      }
       online = !!((s.active || s.pro2?.testRunning) && s.padUp && !s.paused);
       settings = s.settings;
       sync();

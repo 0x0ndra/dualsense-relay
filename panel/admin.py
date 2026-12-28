@@ -12,6 +12,7 @@ import time
 from contextlib import suppress
 
 import input_test
+import native
 import pro2
 from meter import Meter, button_delays
 from padstream import handoff
@@ -19,6 +20,8 @@ from pairing import ConsoleSession, candidates, close_window
 from radios import ETC, INSTALL, KEYS, USB, command, inventory, onboard_only, profiles
 from router import choose_route, locked
 from web import run
+
+ROUTES = ("onboard", "automatic", "native")
 
 LIMITS = dict(
     DS_TRIGGER_MODE=(0, 3),
@@ -128,6 +131,7 @@ class Jobs:
     def __init__(self, radio):
         self.radio = radio
         self.meter = Meter(int(radio.hci[3:]) if radio.hci else 0)
+        self.other = Meter(self.meter.index)
         self.info = {}
         self.thread = None
         self.cancel = threading.Event()
@@ -158,7 +162,7 @@ class Jobs:
         message = ""
         stopped = False
         try:
-            if action in ("onboard", "automatic"):
+            if action in ROUTES:
                 choose_route(action)
                 return
             if action != "pause":
@@ -168,6 +172,8 @@ class Jobs:
             if input_test.running(self.radio):
                 input_test.control(self.radio, "testStop")
             command("systemctl", "stop", self.radio.unit, timeout=20)
+            if native.marker().is_file():
+                native.stop()  # Bonded pads and settings are read at start.
             stopped = True
             if action in ("scan", "console"):
                 command("systemctl", "start", "switch-pad-bluez.service", timeout=20)
@@ -426,6 +432,7 @@ def session(slot):
     if not jobs or (not jobs.busy() and jobs.radio != radio):
         if jobs:
             jobs.meter.snapshot(None)
+            jobs.other.snapshot(None)
         jobs = sessions[slot] = Jobs(radio)
     return jobs, radios
 
@@ -436,18 +443,48 @@ def status(jobs):
     ds, ns = cfg["GAMEPAD_MAC"], cfg["SWITCH_MAC"]
     devices = sorted(p.name for p in radio.bluez.glob("*") if radio.pad(p.name))
     connected = radio.links()
-    active = bool(radio.hci and radio.active())
-    profile, wait = performance(radio) if ds in connected and active else (None, None)
+    native_pi = radio.slot == "pi" and native.marker().is_file()
+    active = bool(radio.hci and (native.active() if native_pi else radio.active()))
+    profile, wait = (
+        performance(radio)
+        if ds in connected and active and not native_pi
+        else (None, None)
+    )
     testing = input_test.running(radio)
-    data = jobs.meter.snapshot(connected.get(ds) if active or testing else None)
-    data["buttonDelays"] = button_delays(radio.metrics / "buttons") if active else None
+    if native_pi and not testing:
+        # View selection is local to the browser. Never reassign a controller
+        # or infer its console player number from the order of the USB radios.
+        players = []
+        order = sorted(devices, key=lambda mac: (mac != ds, mac not in connected))[:2]
+        for i, meter in enumerate((jobs.meter, jobs.other)):
+            mac = order[i] if i < len(order) else None
+            sample = meter.snapshot(connected.get(mac) if active else None)
+            if mac:
+                players.append(
+                    dict(index=devices.index(mac), connected=mac in connected, **sample)
+                )
+        primary = next((p for p in players if p["connected"]), None)
+        data = dict(
+            players=players,
+            consoleLinks={slot: native.state(slot).is_file() for slot in USB},
+            battery=primary["battery"] if primary else None,
+            charging=primary["charging"] if primary else False,
+            gaps=primary["gaps"] if primary else [],
+            buttonDelays=None,
+        )
+    else:
+        jobs.other.snapshot(None)
+        data = jobs.meter.snapshot(connected.get(ds) if active or testing else None)
+        data["buttonDelays"] = (
+            button_delays(radio.metrics / "buttons") if active else None
+        )
     return dict(
         pads=devices,
         consoles=radio.consoles(cfg),
         pad=ds if ds in devices else "",
         console=ns if ns and radio.console_key(ns).is_file() else "",
-        padUp=ds in connected,
-        consoleUp=ns in connected,
+        padUp=bool(set(devices) & set(connected)) if native_pi else ds in connected,
+        consoleUp=native.console_up() if native_pi else ns in connected,
         active=active,
         paused=radio.pause.exists(),
         job=jobs.info,
@@ -480,18 +517,26 @@ def dispatch(req, jobs, radios):
         }
         result["slot"] = radio.slot
         if "usb1" in radios:
-            result["route"] = "onboard" if onboard_only() else "automatic"
+            result["route"] = (
+                "native"
+                if native.marker().is_file()
+                else "onboard"
+                if onboard_only()
+                else "automatic"
+            )
+            result["nativeAvailable"] = native.available()
         if pro2.LIBRARY.is_file():
             layout = pro2.mapping(radio)
             settings = result["settings"]
-            jobs.meter.preview.configure(
-                (
-                    layout,
-                    settings["DS_DEADZONE"],
-                    settings["DS_TRIGGER_POINT"],
-                    settings["DS_MOTION"],
-                )
+            options = (
+                layout,
+                settings["DS_DEADZONE"],
+                settings["DS_TRIGGER_POINT"],
+                settings["DS_MOTION"],
             )
+            jobs.meter.preview.configure(options)
+            if result.get("players"):
+                jobs.other.preview.configure(options)
             result["pro2"] = {
                 "mapping": layout,
                 "mode": "preview",
@@ -499,7 +544,7 @@ def dispatch(req, jobs, radios):
                 "testRunning": result["radios"][radio.slot]["testing"],
             }
         return result
-    if action in ("onboard", "automatic"):
+    if action in ROUTES:
         if len(req) != 1 or "usb1" not in radios or busy() or jobs.busy():
             raise ValueError()
         jobs.start(action, None)
@@ -595,9 +640,18 @@ class Handler(socketserver.StreamRequestHandler):
             jobs, radios = session(req.pop("slot", "pi"))
             if req["action"] == "inputs":
                 preview = req.pop("preview", False)
-                if type(preview) is not bool or len(req) != 1:
+                player = req.pop("player", 1)
+                if (
+                    type(preview) is not bool
+                    or len(req) != 1
+                    or type(player) is not int
+                    or player not in (1, 2)
+                    or player == 2
+                    and (jobs.radio.slot != "pi" or not native.marker().is_file())
+                ):
                     raise ValueError()
-                feed = jobs.meter.preview if preview else jobs.meter.inputs
+                meter = jobs.meter if player == 1 else jobs.other
+                feed = meter.preview if preview else meter.inputs
                 handoff(self.request, feed.stream)
                 return
             reply = dispatch(req, jobs, radios)

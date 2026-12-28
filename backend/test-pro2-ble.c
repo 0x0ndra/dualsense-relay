@@ -1,0 +1,176 @@
+/* Replays the console side of btle_procon2_pairing_decrypted.pcapng from
+ * ndeadly/switch2_controller_research and expects the genuine controller's answers. */
+#include "../src/jc2.h"
+#include "../src/pairing.h"
+#include "pro2-ble.h"
+#include "pro2-link.h"
+#include <assert.h>
+#include <string.h>
+
+static const uint8_t address[6] = {0x88, 0x16, 0xc2, 0x55, 0xe2, 0x98};
+enum { SERIAL_AT = 3 + PRO2_BLE_PAD + 8 + 8 + 2, SERIAL_SIZE = 14 };
+
+static const char *const capture[][2] = {
+    {"020002",
+     "030002"},
+    {"080100ffff81d26bf95619518f304e64195dafc500",
+     "0909020004000500010100"},
+    {"1205000100",
+     "13"},
+    {"080100ffff83d26bf95619518f304e64195dafc500",
+     "090a0600443dd015f89e932e"},
+    {"121f000100",
+     "13"},
+    {"5216000000000000000000000000000000000000000000000000000000000000000000000791010100000000",
+     "1b1e000000000000000000000000000000070101011078000000"},
+    {"5216000000000000000000000000000000000000000000000000000000000000000000000291010400080000"
+     "407e000000300100",
+     "1b1e00000000000000000000000000000002010104107800004000000000300100010048454a373130303131"
+     "323132343700007e056920010601232323a0a0a0e6e6e6323232ffffffffffffffffffffffffffffffffffff"
+     "ffffffffffffffffff"},
+    {"5216000000000000000000000000000000000000000000000000000000000000000000001691010100000000",
+     "1b1e000000000000000000000000000000160101011078000000000000000000000000000000000000000000"
+     "0000000000"},
+    {"52160000000000000000000000000000000000000000000000000000000000000000000015910101000e0000"
+     "000281eb3aebf14880eb3aebf148",
+     "1b1e00000000000000000000000000000015010101107800000104018816c255e298"},
+    {"5216000000000000000000000000000000000000000000000000000000000000000000001591010400110000"
+     "003503e92982877124bea80c664615834b",
+     "1b1e0000000000000000000000000000001501010410780000015cf6ee792cdf05e1ba2b6325c41a5f10"},
+    {"5216000000000000000000000000000000000000000000000000000000000000000000001591010200110000"
+     "006fc6df8ad8fedf15bb8c15e91f320544",
+     "1b1e000000000000000000000000000000150101021078000001134c97f511b9b6dd4d86fd40f536e9ed"},
+    {"5216000000000000000000000000000000000000000000000000000000000000000000001591010300010000"
+     "00",
+     "1b1e000000000000000000000000000000150101031078000001"},
+    {"5216000000000000000000000000000000000000000000000000000000000000000000000a91010200040000"
+     "03000000",
+     "1b1e0000000000000000000000000000000a01010210780000"},
+    {"5216000000000000000000000000000000000000000000000000000000000000000000000991010700080000"
+     "0100000000000000",
+     "1b1e0000000000000000000000000000000901010710780000"},
+    {"5216000000000000000000000000000000000000000000000000000000000000000000000c91010200040000"
+     "2f000000",
+     "1b1e0000000000000000000000000000000c0101021078000000000000"},
+    {"5216000000000000000000000000000000000000000000000000000000000000000000000291010400080000"
+     "407e000080300100",
+     "1b1e0000000000000000000000000000000201010410780000400000008030010001add99a555665a0000aa0"
+     "000ae2200ee2200e9aadd99aadd90aa5500aa5502ff6622ff6620affffb367832e665e3a065fffffffffffff"
+     "ffffffffffffffffff"},
+    {"5216000000000000000000000000000000000000000000000000000000000000000000000291010400080000"
+     "407e0000c0300100",
+     "1b1e000000000000000000000000000000020101041078000040000000c030010001add99a555665a0000aa0"
+     "000ae2200ee2200e9aadd99aadd90aa5500aa5502ff6622ff6620affff2c0884d165632a2662ffffffffffff"
+     "ffffffffffffffffff"},
+    {"5216000000000000000000000000000000000000000000000000000000000000000000000291010400080000"
+     "407e000040c01f00",
+     "1b1e00000000000000000000000000000002010104107800004000000040c01f00ffffffffffffffffffffff"
+     "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+     "ffffffffffffffffff"},
+    {"5216000000000000000000000000000000000000000000000000000000000000000000000291010400080000"
+     "107e000040300100",
+     "1b1e000000000000000000000000000000020101041078000010000000403001003be0d341c6606abc4dd7a2"
+     "bb711edd37"},
+    {"5216000000000000000000000000000000000000000000000000000000000000000000000291010400080000"
+     "187e000000310100",
+     "1b1e000000000000000000000000000000020101041078000018000000003101000000000000000000000000"
+     "00a6f262bda800083d2fed2041"},
+    {"5216000000000000000000000000000000000000000000000000000000000000000000001191010300000000",
+     "1b1e000000000000000000000000000000110101031078000001200300000ae81c3b797d8b3a0ae89c4258a0"
+     "0b420ae89c4158a00b41"},
+    {"5216000000000000000000000000000000000000000000000000000000000000000000000291010400080000"
+     "207e000060300100",
+     "1b1e00000000000000000000000000000002010104107800002000000060300100ffffffffffffffffffffff"
+     "ffffffffffffffffffffffffffffffffffffffffff"},
+    {"5216000000000000000000000000000000000000000000000000000000000000000000000a91010800140000"
+     "01ffffffffffffffff3500460000000000000000",
+     "1b1e0000000000000000000000000000000a01010810780000"},
+    {"5216000000000000000000000000000000000000000000000000000000000000000000000c91010400040000"
+     "2f000000",
+     "1b1e0000000000000000000000000000000c0101041078000000000000"},
+    {"1210008500",
+     "13"},
+    {"120f000100",
+     NULL},
+    {"52120000508101101e0000000000000000000000508101101e00000000000000000000000000000000000000"
+     "00",
+     NULL}
+};
+
+static size_t bytes(const char *hex, uint8_t *out) {
+    size_t n = strlen(hex) / 2;
+    for (size_t i = 0; i < n; i++) {
+        unsigned value;
+        assert(sscanf(hex + 2 * i, "%2x", &value) == 1);
+        out[i] = (uint8_t)value;
+    }
+    return n;
+}
+
+static void replay(void) {
+    Jc2Session s;
+    uint8_t in[JC2_ATT_MAX], want[JC2_ATT_MAX], rsp[JC2_ATT_MAX];
+    jc2_session_init(&s, JC2_PRO, address);
+    for (size_t i = 0; i < sizeof(capture) / sizeof(capture[0]); i++) {
+        size_t n = jc2_att_request(&s, in, bytes(capture[i][0], in), rsp, sizeof(rsp));
+        const uint8_t *got = n ? rsp : s.notify;
+        if (!n) n = s.notify_length;
+        if (!capture[i][1]) continue;
+        size_t expected = bytes(capture[i][1], want);
+        assert(n == expected);
+        /* The serial follows the adapter address instead of the captured unit. */
+        if (strstr(capture[i][0], "407e000000300100")) {
+            assert(!memcmp(got + SERIAL_AT, "HEJ71438783112", SERIAL_SIZE));
+            memcpy(want + SERIAL_AT, got + SERIAL_AT, SERIAL_SIZE);
+        }
+        assert(!memcmp(got, want, n));
+    }
+    assert(s.streaming && s.have_ltk && s.features == 0x2f && s.lights == 1 && s.rumble_fresh);
+    DsEffects idle = {.low = 1, .high = 1};
+    assert(pro2_rumble(s.rumble, sizeof(s.rumble), 100, &idle) && !idle.low && !idle.high);
+}
+
+static void advertising(void) {
+    static const char *const pairing =
+        "0201061bff53050100037e0569200001000000000000000f00000000000000";
+    static const uint8_t host[6] = {0x5f, 0x11, 0x85, 0xeb, 0xf1, 0x48};
+    uint8_t want[31], got[31];
+    assert(bytes(pairing, want) == sizeof(want));
+    jc2_advertising_data(JC2_PRO, NULL, got);
+    assert(!memcmp(got, want, sizeof(want)));
+    jc2_advertising_data(JC2_PRO, host, got);
+    memcpy(want + 17, host, sizeof(host));
+    assert(!memcmp(got, want, sizeof(want)));
+}
+
+/* FIPS-197 appendix C.1 through the byte-reversed pairing confirmation. */
+static void cipher(void) {
+    uint8_t key[16], text[16], out[16];
+    static const uint8_t want[16] = {0x69, 0xc4, 0xe0, 0xd8, 0x6a, 0x7b, 0x04, 0x30,
+                                     0xd8, 0xcd, 0xb7, 0x80, 0x70, 0xb4, 0xc5, 0x5a};
+    for (unsigned i = 0; i < 16; i++) {
+        key[15 - i] = (uint8_t)i;
+        text[15 - i] = (uint8_t)(i * 0x11);
+    }
+    assert(pairing_compute_b2(key, text, out, NULL) && !memcmp(out, want, sizeof(want)));
+}
+
+static void sticks(void) {
+    uint8_t centre[3] = {0x00, 0x08, 0x80}, full[3] = {0xff, 0x0f, 0x00}, map[DS_INPUTS];
+    pro2_link_scale(centre, pro2_ble_sticks[0], pro2_ble_sticks[1]);
+    assert((centre[0] | (centre[1] & 15) << 8) == 1971 && (centre[1] >> 4 | centre[2] << 4) == 2102);
+    pro2_link_scale(full, pro2_ble_sticks[0], pro2_ble_sticks[1]);
+    assert((full[0] | (full[1] & 15) << 8) == 1971 + 1582 && (full[1] >> 4 | full[2] << 4) == 2102 - 1520);
+    assert(pro2_link_map("28,1,2,3,4,5,6,7,8,9,10,11,12,13,19,15,16,17,18,29,30,20,21,22,23,24,25,26,27", map));
+    assert(map[0] == 28 && map[19] == 29 && map[28] == 27);
+    assert(!pro2_link_map("1,2,3", map) && !pro2_link_map(NULL, map));
+    assert(!pro2_link_map("31,1,2,3,4,5,6,7,8,9,10,11,12,13,19,15,16,17,18,29,30,20,21,22,23,24,25,26,27", map));
+}
+
+int main(void) {
+    replay();
+    advertising();
+    cipher();
+    sticks();
+    return 0;
+}

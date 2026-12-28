@@ -1,4 +1,67 @@
-// Reference for apply() in backend/ds-source.c. inputs.js adds a read-only overlay.
+// Coordinates are in each asset's own viewBox. The map crop, clickable areas
+// and live SVG use the same projection, including the optional photo.
+const padArt = (() => {
+  const photo = document.querySelector(".hero img.pad").src.endsWith("/dualsense.png");
+  const source = photo
+    ? {
+        size: [1200, 675], scale: 0.79, top: 2,
+        circle: [878, 233, 23], cross: [825, 286, 23],
+        triangle: [825, 180, 23], square: [772, 233, 23],
+        up: [375, 195, 19], right: [413, 233, 19],
+        down: [375, 271, 19], left: [337, 233, 19],
+        ls: [485, 332, 44], rs: [715, 332, 44],
+        create: [431, 154, 15], options: [769, 154, 15],
+        ps: [600, 326, 21], mute: [600, 371, 16],
+        padleft: [514, 180, 25], touch: [600, 180, 25], padright: [686, 180, 25],
+      }
+    : {
+        size: [900, 510], scale: 1, top: 0,
+        circle: [671, 204, 19], cross: [635, 240, 19],
+        triangle: [635, 168, 19], square: [599, 204, 19],
+        up: [265, 175, 14], right: [294, 204, 14],
+        down: [265, 233, 14], left: [236, 204, 14],
+        ls: [359, 264, 39], rs: [541, 264, 39],
+        create: [316, 141, 13], options: [584, 141, 13],
+        ps: [450, 268, 18], mute: [450, 298, 13],
+        padleft: [390, 147, 18], touch: [450, 147, 18], padright: [510, 147, 18],
+      };
+  const output = {
+    size: [620, 460], scale: 1, top: 0,
+    circle: [533, 180, 21], cross: [490, 223, 21],
+    triangle: [490, 137, 21], square: [447, 180, 21],
+    up: [211, 241, 15], right: [245, 275, 15],
+    down: [211, 309, 15], left: [177, 275, 15],
+    ls: [125, 188, 45], rs: [407, 275, 45],
+    create: [218, 141, 15], options: [403, 141, 15],
+    ps: [365, 201, 20], touch: [255, 201, 17],
+    c: [310, 254], gl: [112, 363], gr: [508, 363],
+  };
+  const mapSize = output.size;
+  const left = (art) => (mapSize[0] - art.size[0] * art.scale) / 2;
+  const percent = (v, i) => (100 * v / mapSize[i]) + "%";
+  function mount(board, side) {
+    const art = side === "ds" ? source : output;
+    board.style.setProperty("--art-x", percent(left(art), 0));
+    board.style.setProperty("--art-y", percent(art.top, 1));
+    board.style.setProperty("--art-w", percent(art.size[0] * art.scale, 0));
+    board.style.setProperty("--art-h", percent(art.size[1] * art.scale, 1));
+    board.classList.toggle("photo", side === "ds" && photo);
+  }
+  function position(side, key) {
+    const art = side === "pro" ? output : source;
+    if (side === "hero") return art[key];
+    // Shoulder controls use labels above the artwork in both map views.
+    if (/^[lr][12]$/.test(key)) {
+      const x = side === "pro" ? 125 : photo ? 132 : 128;
+      return [key[0] === "l" ? x : mapSize[0] - x, key[1] === "1" ? 85 : 31];
+    }
+    if (!art[key]) return null;
+    const [x, y, r = 0] = art[key];
+    return [left(art) + x * art.scale, art.top + y * art.scale, r * art.scale];
+  }
+  return { mount, position, percent, mapSize, sourceSize: source.size };
+})();
+
 (() => {
   const view = document.getElementById("map");
   const cs = document.documentElement.lang === "cs";
@@ -14,7 +77,6 @@
     "Switch rozlišuje jen stisk a uvolnění spouště.",
   );
   const stick = t("Move to steer. Press down to click the stick.", "Pohyb i stisk páčky se přenášejí.");
-  // Positions use the same 620 × 460 coordinate system for both drawings.
   const entries = [
     [
       "circle",
@@ -22,8 +84,6 @@
       "A",
       t("Circle", "Kolečko"),
       "A",
-      [531, 204],
-      [533, 180],
       t("Confirm in the console menus.", "Potvrzení v nabídce konzole."),
     ],
     [
@@ -32,8 +92,6 @@
       "B",
       t("Cross", "Křížek"),
       "B",
-      [495, 240],
-      [490, 223],
       t("Go back in the console menus.", "Návrat v nabídce konzole."),
     ],
     [
@@ -42,8 +100,6 @@
       "X",
       t("Triangle", "Trojúhelník"),
       "X",
-      [495, 168],
-      [490, 137],
       t("The top button in both layouts.", "Horní tlačítko na obou ovladačích."),
     ],
     [
@@ -52,8 +108,6 @@
       "Y",
       t("Square", "Čtverec"),
       "Y",
-      [459, 204],
-      [447, 180],
       t("The left button in both layouts.", "Levé tlačítko v obou skupinách."),
     ],
     [
@@ -62,8 +116,6 @@
       "L",
       "L1",
       "L",
-      [128, 85],
-      [125, 85],
       t("Left shoulder button.", "Levé horní tlačítko."),
     ],
     [
@@ -72,20 +124,16 @@
       "R",
       "R1",
       "R",
-      [492, 85],
-      [495, 85],
       t("Right shoulder button.", "Pravé horní tlačítko."),
     ],
-    ["l2", "L2", "ZL", "L2", "ZL", [128, 31], [125, 31], digital],
-    ["r2", "R2", "ZR", "R2", "ZR", [492, 31], [495, 31], digital],
+    ["l2", "L2", "ZL", "L2", "ZL", digital],
+    ["r2", "R2", "ZR", "R2", "ZR", digital],
     [
       "create",
       "Create",
       "−",
       "Create",
       t("Minus", "Mínus"),
-      [178, 138],
-      [218, 141],
       t("The small button left of the touchpad.", "Malé tlačítko vlevo od touchpadu."),
     ],
     [
@@ -94,8 +142,6 @@
       "+",
       "Options",
       t("Plus", "Plus"),
-      [442, 138],
-      [403, 141],
       t("The small button right of the touchpad.", "Malé tlačítko vpravo od touchpadu."),
     ],
     [
@@ -104,8 +150,6 @@
       "HOME",
       "PS",
       "HOME",
-      [310, 267],
-      [365, 201],
       t("Open the console home menu.", "Otevře hlavní nabídku konzole."),
     ],
     [
@@ -114,8 +158,6 @@
       "Capture",
       "Touchpad",
       "Capture",
-      [310, 148],
-      [255, 201],
       t(
         "Click the center third of the touchpad to take a screenshot.",
         "Stiskni prostřední třetinu touchpadu pro snímek obrazovky.",
@@ -127,8 +169,6 @@
       "L",
       t("Left stick", "Levá páčka"),
       t("Left stick", "Levá páčka"),
-      [219, 264],
-      [125, 188],
       stick,
     ],
     [
@@ -137,8 +177,6 @@
       "R",
       t("Right stick", "Pravá páčka"),
       t("Right stick", "Pravá páčka"),
-      [401, 264],
-      [407, 275],
       stick,
     ],
     [
@@ -147,32 +185,24 @@
       "Relay",
       t("Mute", "Mikrofon"),
       "Relay",
-      [310, 306],
-      null,
       t(
         "Tap to cycle triggers. Hold for 2 s to disconnect.",
         "Krátce přepne profil spouští. Podržením 2 s se odpojíš.",
       ),
     ],
-  ].map(([id, source, target, from, to, ds, pro, tip], i) => ({
+  ].map(([id, source, target, from, to, tip], i) => ({
     id,
     source,
     target,
     from,
     to,
-    ds,
-    pro,
+    pro: !!padArt.position("pro", id),
     tip,
     group: i >= 11 ? 3 : Math.floor(i / 4),
   }));
 
   groups.push("D-pad", t("Stick directions", "Směry páček"));
-  for (const [i, [dx, dy]] of [
-    [0, -1],
-    [1, 0],
-    [0, 1],
-    [-1, 0],
-  ].entries()) {
+  for (let i = 0; i < 4; i++) {
     const id = layout.keys[15 + i],
       name = layout.names[15 + i];
     entries.push({
@@ -182,8 +212,7 @@
       from: "D-pad " + name,
       to: name,
       group: 4,
-      ds: [125 + 31 * dx, 204 + 31 * dy],
-      pro: [211 + 34 * dx, 275 + 34 * dy],
+      pro: true,
       tip: "D-pad " + name,
     });
   }
@@ -242,7 +271,6 @@
     id,
     source: i ? t("Right", "Vpravo") : t("Left", "Vlevo"),
     from: i ? t("Right click", "Stisk vpravo") : t("Left click", "Stisk vlevo"),
-    ds: [i ? 372 : 248, 148],
     target: i ? "R3" : "L3",
     to: i ? "R3" : "L3",
     group: -1,
@@ -298,20 +326,22 @@
     controls.push([node, entry]);
   }
   const additional = pro2.enabled ? pro2.extra.map((id,i)=>({
-    id, extra:28+i, pro:[[310,254],[112,363],[508,363]][i],
+    id, extra: 28 + i,
     target:id.toUpperCase(),from:id.toUpperCase(),to:id.toUpperCase()
   })) : [];
   for (const side of ["ds", "pro"]) {
     const board = view.querySelector("." + side + " .map-pad");
+    padArt.mount(board, side);
     for (const entry of side === "ds" ? [...entries, ...zones] : [...entries, ...additional]) {
-      if (!entry[side]) continue;
-      const [x, y] = entry[side];
+      const point = padArt.position(side, entry.id);
+      if (!point) continue;
+      const [x, y] = point;
       const hit = document.createElement("button");
       hit.className = entry.extra ? "map-hit pro2-key" : "map-hit";
       hit.dataset.side = side;
       if (entry.group === 4) hit.classList.add("direction");
-      hit.style.left = (x / 620) * 100 + "%";
-      hit.style.top = (y / 460) * 100 + "%";
+      hit.style.left = padArt.percent(x, 0);
+      hit.style.top = padArt.percent(y, 1);
       const cap = document.createElement("b");
       if (entry.group === 1) hit.classList.add("shoulder");
       if (entry.group === 0) hit.classList.add("face");
@@ -356,8 +386,8 @@
       if (n === 14) entry.tip = t("This control is disabled.", "Tento vstup je vypnutý.");
       if (n === 19) entry.tip = initialTips.get("mute");
       if (n >= 20 && n < 28) entry.tip = layout.src[n + 1];
-      if (n === 28) entry.tip = t("GameChat button · local test", "Tlačítko GameChat · místní test");
-      if (n === 29 || n === 30) entry.tip = t("Rear button · local test", "Zadní tlačítko · místní test");
+      if (n === 28) entry.tip = t("GameChat button", "Tlačítko GameChat");
+      if (n === 29 || n === 30) entry.tip = t("Rear button", "Zadní tlačítko");
       if (entry.group === 5) entry.tip = entry.from;
       for (const [node, key] of controls) {
         if (key !== entry) continue;

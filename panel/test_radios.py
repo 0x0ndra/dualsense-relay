@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 
 import admin
 import input_test
+import native
 import radios
 import router
 from pairing import candidates
@@ -36,7 +37,8 @@ class Radios(unittest.TestCase):
         stack.enter_context(
             patch.multiple(admin, sessions={}, inventory=Mock(return_value=FOUND))
         )
-        stack.enter_context(patch.object(radios, "command", self.run))
+        for mod in (radios, native, input_test):
+            stack.enter_context(patch.object(mod, "command", self.run))
         for hci in ("hci1", "hci2", "hci4"):
             parent = root / hci
             (parent / "device").mkdir(parents=True)
@@ -290,6 +292,117 @@ class Radios(unittest.TestCase):
             self.assertEqual(active, {self.first.unit, self.second.unit})
             self.assertFalse(radios.onboard_only())
         self.assertEqual(before, [f.read_bytes() for f in files])
+
+    def test_native_views_are_independent(self):
+        self.bond(self.pi, OTHER)
+        native.marker().touch()
+        native.state("usb2").parent.mkdir()
+        native.state("usb2").touch()
+        jobs, registered = admin.session("pi")
+        jobs.meter.snapshot = Mock(
+            return_value=dict(gaps=[2.5], battery=65, charging=True)
+        )
+        jobs.other.snapshot = Mock(
+            return_value=dict(gaps=[4], battery=95, charging=False)
+        )
+        with (
+            patch.object(native, "active", return_value=True),
+            patch.object(radios.Radio, "links", return_value={DS: 11, OTHER: 12}),
+        ):
+            state = admin.dispatch({"action": "status"}, jobs, registered)
+        self.assertEqual(self.pi.config()["GAMEPAD_MAC"], OTHER)
+        jobs.meter.snapshot.assert_called_once_with(12)
+        jobs.other.snapshot.assert_called_once_with(11)
+        self.assertEqual([p["battery"] for p in state["players"]], [65, 95])
+        self.assertEqual(state["consoleLinks"], {"usb1": False, "usb2": True})
+        self.assertIsNone(state["buttonDelays"])
+        with (
+            patch.object(native, "active", return_value=True),
+            patch.object(radios.Radio, "links", return_value={DS: 11}),
+        ):
+            state = admin.dispatch({"action": "status"}, jobs, registered)
+        self.assertEqual([p["connected"] for p in state["players"]], [False, True])
+        self.assertEqual(state["battery"], 95)
+        native.marker().unlink()
+        state = admin.dispatch({"action": "status"}, jobs, registered)
+        self.assertNotIn("players", state)
+        jobs.other.snapshot.assert_called_with(None)
+
+    def test_native_route_and_back(self):
+        self.bond(self.first, DS)
+        active = {self.pi.unit, self.first.unit}
+
+        def system(cmd, action, unit=None, *args, **kwargs):
+            if action == "stop":
+                active.discard(unit)
+            if action == "start":
+                active.add(unit)
+            return "active" if unit in active else "inactive"
+
+        self.run.side_effect = system
+        with (
+            patch.object(router, "inventory", return_value=FOUND),
+            patch.object(native, "command", self.run),
+            patch.object(native.os, "access", return_value=True),
+        ):
+            router.choose_route("native")
+            self.assertEqual(active, {native.unit("usb1")})
+            self.assertTrue(radios.native_route())
+            with patch.object(radios, "inventory", return_value=FOUND):
+                self.assertEqual(radios.launch("check", "pi"), 1)
+            jobs, radios_by_slot = admin.session("usb1")
+            status = admin.dispatch({"action": "status"}, jobs, radios_by_slot)
+            self.assertEqual(status["route"], "native")
+            router.reconcile(self.all, lost={"hci1"})
+            self.assertEqual(active, {native.unit("usb1")})
+            jobs, radios_by_slot = admin.session("pi")
+            status = admin.dispatch({"action": "status"}, jobs, radios_by_slot)
+            self.assertTrue(status["active"])
+            self.assertFalse(status["consoleUp"])
+            native.state("usb1").parent.mkdir()
+            native.state("usb1").touch()
+            status = admin.dispatch({"action": "status"}, jobs, radios_by_slot)
+            self.assertTrue(status["consoleUp"])
+            self.bond(self.pi, OTHER)
+            self.assertCountEqual(native.pads(self.pi), [DS, OTHER])
+            router.reconcile(self.all)
+            self.assertEqual(active, {native.unit("usb1"), native.unit("usb2")})
+            with (
+                patch.multiple(input_test, HELPER=self.pi.env, command=self.run),
+                patch.object(radios.Radio, "check"),
+                patch.object(radios.Radio, "links", return_value={DS: 1}),
+            ):
+                with self.assertRaises(ValueError):
+                    input_test.control(self.pi, "testStart")
+                native.state("usb1").unlink()
+                input_test.control(self.pi, "testStart")
+            self.assertEqual(active, {"switch-pad-input@pi.service"})
+            active.clear()
+            router.reconcile(self.all)
+            self.assertEqual(active, {native.unit("usb1"), native.unit("usb2")})
+            (self.root / "switch-pad-input-pi").mkdir()
+            (self.root / "switch-pad-input-pi" / "ready").touch()
+            router.reconcile(self.all)
+            self.assertEqual(active, set())
+            (self.root / "switch-pad-input-pi" / "ready").unlink()
+            router.choose_route("automatic")
+            self.assertFalse(native.active())
+            self.assertFalse(radios.native_route())
+
+    def test_native_route_needs_backend_and_pad(self):
+        with patch.object(router, "inventory", return_value=FOUND):
+            with (
+                patch.object(native.os, "access", return_value=False),
+                self.assertRaises(ValueError),
+            ):
+                router.choose_route("native")
+            with (
+                patch.object(native, "pads", return_value=[]),
+                patch.object(native.os, "access", return_value=True),
+                self.assertRaises(RuntimeError),
+            ):
+                router.choose_route("native")
+        self.assertFalse(radios.native_route())
 
     def test_onboard_failure_keeps_usb(self):
         self.pi.pause.touch()

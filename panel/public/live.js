@@ -87,6 +87,8 @@ const livePanel = (() => {
   let previous;
   function render(s) {
     gain.disabled = false;
+    // The native service reports input timing only. Avoid showing stale Classic samples.
+    panel.hidden = s.route === "native" && s.buttonDelays == null;
     const connected = s.padUp && s.consoleUp && s.active;
     const data = connected ? s.buttonDelays : null;
     const key = JSON.stringify([connected, data]);

@@ -107,19 +107,26 @@ nav a {
   position: relative;
   aspect-ratio: 620/460;
   container-type: inline-size;
+  isolation: isolate;
 }
 .map-pad::before {
   content: "";
   position: absolute;
-  inset: 0;
+  z-index: -1;
+  left: var(--art-x);
+  top: var(--art-y);
+  width: var(--art-w);
+  height: var(--art-h);
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
   pointer-events: none;
   filter: drop-shadow(0 13px 10px #0007);
 }
 .ds .map-pad::before {
-  background: url(/controller.svg) center top / 145.16129% auto no-repeat;
+  background-image: url(/controller.svg);
 }
 .pro .map-pad::before {
-  background: url(/pro-pad.svg) center top / 100% auto no-repeat;
+  background-image: url(/pro-pad.svg);
 }
 .local-key .pro {
   opacity: 0.52;
