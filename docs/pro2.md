@@ -1,6 +1,6 @@
 # Switch 2 Pro input preview
 
-The **Button map → Switch 2 Pro → Preview** tab exercises the encoder locally. The active bridge remains a Classic Pro Controller. Neither the preview tab nor the **Test** button starts pairing or transmits a test press. Physical presses on a connected DualSense still reach the game through the existing Classic layout.
+The **Button map → Switch 2 Pro → Preview** tab exercises the encoder locally. The preview does not change the active bridge. Neither the preview tab nor the **Test** button starts pairing or transmits a test press. Physical presses on a connected DualSense still reach the game through the layout of the active mode.
 
 Choose an adapter, then open the tab. Tap a control in the diagram or select one of 29 sources and press **Test**. The Pi generates the report and returns its buttons and stick positions. The default preview uses left, center and right touchpad clicks for GL, C and GR. Edit those assignments or restore defaults using the map editor. The original mapping is preserved in each profile. The preview layout lives in its own root-only `pro2-map.json` next to that profile's settings.
 

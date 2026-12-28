@@ -57,7 +57,7 @@ You can now close the panel. **Pause** stops the game process and persists acros
 
 ## Optional ASUS USB-BT500
 
-This experimental mode uses one or two dedicated ASUS USB-BT500 adapters (USB ID `0b05:190e`). Each adapter runs one independent Classic Pro Controller bridge. Dual USB discovery and simultaneous local HID listeners have been tested. Two live controllers in a game on one Switch 2 still need verification. The Switch 2 Pro Controller protocol is outside this mode.
+This experimental mode uses one or two dedicated ASUS USB-BT500 adapters (USB ID `0b05:190e`). Each adapter runs one independent Classic Pro Controller bridge. Dual USB discovery and simultaneous local HID listeners have been tested. Two live controllers in a game on one Switch 2 still need verification. The same adapters also drive [native Switch 2 Pro mode](native.md), which has been verified with two controllers.
 
 1. Complete onboard pairing, enable startup and verify your original setup. Keep its saved pairings. Build the current version and plug in the BT500 adapters.
 2. Run `sudo ./panel/install-radios.sh "$PWD/build"` from the repository root. This registers up to two adapters by Bluetooth address. Run it again to add a second adapter later. On a Pi with a USB radio blocked, check `sudo rfkill list bluetooth` and unblock only the matching numeric ID with `sudo rfkill unblock ID`. Some systems remember this per USB port.

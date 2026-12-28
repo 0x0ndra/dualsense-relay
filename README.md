@@ -4,15 +4,13 @@
 [![License](https://img.shields.io/badge/license-GPLv3-blue)](LICENSE)
 [![Target](https://img.shields.io/badge/Raspberry_Pi-5-b4ed65)](docs/setup.md)
 
-Use a wireless DualSense on a Nintendo Switch 2 with a Raspberry Pi 5. The Pi handles both Bluetooth Classic connections on its built-in radio. No USB adapter or extra microcontroller is required.
+Use a wireless DualSense on a Nintendo Switch 2 with a Raspberry Pi 5. The Pi handles both Bluetooth Classic connections on its built-in radio, so the basic setup needs no USB adapter or extra microcontroller. With one ASUS USB-BT500 per controller, the console sees up to two pads as [Switch 2 Pro Controllers](docs/native.md).
 
-[Set up your Pi](docs/setup.md) · [Button map](docs/controls.md#button-map) · [Controls and tuning](docs/controls.md) · [Restore normal Bluetooth](docs/setup.md#restore-normal-bluetooth) · [Security](SECURITY.md)
+[Set up your Pi](docs/setup.md) · [Switch 2 Pro mode](docs/native.md) · [Button map](docs/controls.md#button-map) · [Controls and tuning](docs/controls.md) · [Restore normal Bluetooth](docs/setup.md#restore-normal-bluetooth) · [Security](SECURITY.md)
 
 ![Relay dashboard with a wireless gamepad illustration, an input timing chart, console status and feedback settings](docs/dashboard.png)
 
 *Dashboard preview with simulated data. The graphs show report spacing and time spent processing button changes on the Pi. End-to-end game latency requires a separate measurement.*
-
-**Development branch** · [Switch 2 Pro input preview](docs/pro2.md) includes a separate C, GL and GR layout and a two-minute DualSense test on the idle Pi or either BT500. Use **Gameplay → Pi only** to restore onboard play. The console connection uses the original Pro Controller profile by default. With one BT500 per controller, [native Switch 2 Pro mode](docs/native.md) connects up to two DualSense pads as Pro Controller 2.
 
 ## What it does
 
@@ -23,6 +21,7 @@ Use a wireless DualSense on a Nintendo Switch 2 with a Raspberry Pi 5. The Pi ha
 - **Play without the dashboard.** Wake the console and press PS. Hold mute for two seconds to disconnect. The default idle timeout is ten minutes.
 - **Feel game feedback.** The bridge translates rumble intensity, drives the player LEDs, and generates four local trigger profiles. Tap mute to switch profiles. Adjust vibration in the dashboard while playing.
 - **Use motion controls.** Relay translates gyro and accelerometer data when a game requests motion input.
+- **Play as a Switch 2 Pro Controller.** [Native mode](docs/native.md) adds the C, GL and GR buttons, wakes the console with PS and gives each DualSense its own layout, calibration, game presets and colors. Try a layout first in the [input preview](docs/pro2.md).
 - **Manage pairing privately.** Pair, select and forget devices, tune feedback and view battery status in a self-hosted dashboard. The web processes exit when idle.
 
 ## Before you install
@@ -32,11 +31,12 @@ Use a wireless DualSense on a Nintendo Switch 2 with a Raspberry Pi 5. The Pi ha
 
 | Question | Current support |
 | --- | --- |
-| What does the console see? | An original Nintendo Switch Pro Controller |
-| Can two people play through Relay at once? | One controller on the onboard radio. [Experimental dual USB mode](docs/setup.md#optional-asus-usb-bt500) runs one Classic Pro bridge per BT500. Two-player gameplay still needs verification. |
-| Is the feedback native PS5 haptics? | Rumble intensity and locally generated trigger resistance. No audio haptics or game-authored PS5 effects. |
-| Can it wake a sleeping Switch 2? | Wake the console first. |
-| What has been tested? | A real Pi 5, a standard DualSense and a Switch 2 using the onboard radio. Touchpad zones, adjustable activation and button priority have automated coverage and await in-game testing. The public installer and pairing flow still need independent hardware testing. |
+| What does the console see? | An original Nintendo Switch Pro Controller. With a BT500, a [Switch 2 Pro Controller](docs/native.md). |
+| Can two people play through Relay at once? | Yes, in [Switch 2 Pro mode](docs/native.md) with two BT500 adapters. The onboard radio alone carries one controller. [Dual USB Classic mode](docs/setup.md#optional-asus-usb-bt500) is experimental and its two-player gameplay still needs verification. |
+| Is the feedback native PS5 haptics? | Rumble intensity and locally generated trigger resistance. No audio haptics or game-authored PS5 effects. HD rumble is reduced to the strength of the two DualSense motors. |
+| Can it wake a sleeping Switch 2? | In Switch 2 Pro mode, press PS. With the original profile, wake the console first. |
+| What is missing in Switch 2 Pro mode? | NFC for amiibo, the headset jack, GameChat audio and faithful HD rumble. |
+| What has been tested? | A real Pi 5, a standard DualSense and a Switch 2 using the onboard radio. Switch 2 Pro mode ran with two DualSense pads on two BT500 adapters, see [what was verified](docs/native.md#verified-and-unverified). Touchpad zones, adjustable activation and button priority have automated coverage and await in-game testing. The public installer and pairing flow still need independent hardware testing. |
 
 ## Get started
 
@@ -64,10 +64,12 @@ DualSense  ── Bluetooth Classic ──►  Pi 5  ── Bluetooth Classic �
                              private web panel
 ```
 
+In Switch 2 Pro mode the right-hand link is Bluetooth LE from a BT500, one adapter per controller, while every DualSense stays on the Pi radio.
+
 The [C backend](backend/) handles input, pacing and feedback. The [Python panel](panel/) runs outside the game loop. [Timing tools](tools/) summarize radio events without saving packet payloads.
 
 ## Credits and license
 
-Relay builds on [wozt/pcble2gamepad](https://github.com/wozt/pcble2gamepad), whose Classic Pro backend makes this possible. See [NOTICE](NOTICE.md) for the exact revision, changes and asset licenses. Distributed under [GNU GPL v3](LICENSE). Independent community project, unaffiliated with Sony or Nintendo.
+Relay builds on [wozt/pcble2gamepad](https://github.com/wozt/pcble2gamepad), whose Classic Pro and Joy-Con 2 backends make this possible. Switch 2 Pro mode relies on protocol research by [ndeadly](https://github.com/ndeadly/switch2_controller_research), [dodgedoge-dev](https://github.com/dodgedoge-dev/switch2-ble-con) and [notsosaelin](https://github.com/notsosaelin/PicoSwitch2). See [NOTICE](NOTICE.md) for the exact revision, changes and asset licenses. Distributed under [GNU GPL v3](LICENSE). Independent community project, unaffiliated with Sony or Nintendo.
 
 [Contributions and hardware reports](CONTRIBUTING.md) are welcome. Please keep device addresses, keys and private network details out of issues.
