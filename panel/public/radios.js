@@ -30,8 +30,9 @@ const radioPanel = (() => {
     if (!s.players[index]) index = Math.max(0, s.players.findIndex(p => p.connected));
     const pad = s.players[index];
     selectedMac = s.pads[pad.index];
-    const { connected, battery, charging, gaps, buttonDelays } = pad;
-    return { ...s, player: index + 1, padProfile: pad, padUp: connected, battery, charging, gaps, buttonDelays };
+    const { connected, battery, charging, gaps, buttonDelays, consoleUp, profile } = pad;
+    return { ...s, player: index + 1, padProfile: pad, padUp: connected,
+      battery, charging, gaps, buttonDelays, consoleUp: !!consoleUp, profile };
   }
   function showPlayers(s) {
     const label = t("Live controller view", "Živý náhled ovladače");
@@ -62,15 +63,16 @@ const radioPanel = (() => {
     s.players.forEach((pad, i) => {
       const button = row.children[i];
       button.querySelector("em").textContent = padColors.id(s.pads[pad.index]);
-      button.querySelector("i").style.color = pad.colors ? "#" + pad.colors[0] : "";
+      button.querySelector("i").style.color = pad.edition ? "#" + padEditions.select(pad).color : pad.colors ? "#" + pad.colors[0] : "";
       button.setAttribute("aria-pressed", String(s.player === i + 1));
       const recent = pad.gaps.slice(-4);
       const total = recent.reduce((a, b) => a + b, 0);
       button.querySelector("span").textContent = total > 0 ? Math.round(1000 * recent.length / total) + " Hz" : "";
       const info = button.querySelector("small");
-      info.classList.toggle("running", pad.connected);
+      info.classList.toggle("running", !!pad.consoleUp);
       info.textContent = !pad.connected
         ? t("Offline", "Odpojeno")
+        : !pad.consoleUp ? t("Pi only", "Jen Pi")
         : pad.battery == null ? t("Connected", "Připojeno")
         : (pad.charging ? "⚡ " : "") + pad.battery + " %";
     });

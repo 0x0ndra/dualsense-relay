@@ -363,6 +363,8 @@ class Radios(unittest.TestCase):
             ack = native.state("usb1").with_name("profile")
             ack.parent.mkdir()
             ack.write_bytes(DS.encode() + bytes(layout))
+            trigger = ack.with_name("trigger")
+            trigger.write_bytes(DS.encode() + bytes([3]))
             native.state("usb1").touch()
             ack.with_name("buttons").write_bytes(
                 struct.pack("=65I", 4, 1500, 2050, *([0] * 62))
@@ -372,7 +374,15 @@ class Radios(unittest.TestCase):
                 [p["buttonDelays"] for p in status["players"]], [None, [1500, 2050]]
             )
             native.state("usb1").unlink()
-            self.assertIsNone(dispatch(action="status")["players"][1]["buttonDelays"])
+            self.assertEqual([p["consoleUp"] for p in status["players"]], [False, True])
+            self.assertEqual([p["profile"] for p in status["players"]], [None, 3])
+            for record in (b"", DS.encode() + bytes([4]), OTHER.encode() + bytes([2])):
+                trigger.write_bytes(record)
+                disconnected = dispatch(action="status")["players"][1]
+                self.assertIsNone(disconnected["buttonDelays"])
+                self.assertIsNone(disconnected["profile"])
+                self.assertFalse(disconnected["consoleUp"])
+            native.state("usb1").touch()
             self.assertEqual(
                 [p["mapping"] for p in status["players"]], [shared, layout]
             )
@@ -384,6 +394,7 @@ class Radios(unittest.TestCase):
             dispatch(action="pro2Map", base=layout, mapping=admin.pro2.DEFAULT, mac=DS)
             status = dispatch(action="status")
             self.assertFalse(status["players"][0]["applied"])
+            self.assertTrue(status["players"][0]["consoleUp"])
             self.assertEqual(status["players"][0]["mapping"], admin.pro2.DEFAULT)
             self.assertEqual(status["players"][1]["mapping"], shared)
             self.assertEqual(admin.pro2.mapping(self.pi), shared)
@@ -451,6 +462,35 @@ class Radios(unittest.TestCase):
             router.choose_route("automatic")
             self.assertFalse(native.active())
             self.assertFalse(radios.native_route())
+
+    def test_native_pause_survives_reload_hotplug_and_resume(self):
+        self.bond(self.pi, OTHER)
+        active = set()
+
+        def system(cmd, action, unit=None, *args, **kwargs):
+            if action == "start":
+                active.add(unit)
+            if action == "stop":
+                active.discard(unit)
+            return "active" if unit in active else "inactive"
+
+        self.run.side_effect = system
+        native.marker().touch()
+        jobs = admin.Jobs(self.pi)
+        with patch.object(radios.Radio, "check"):
+            router.reconcile(self.all)
+            self.assertEqual(active, {native.unit("usb1"), native.unit("usb2")})
+            jobs.execute("pause", None)
+            router.reconcile(self.all)
+            router.reconcile(self.all, lost={"hci1"})
+            self.assertTrue(self.pi.pause.exists())
+            self.assertFalse(active)
+            jobs.execute("resume", None)
+            router.reconcile(self.all)
+            self.assertEqual(active, {native.unit("usb1"), native.unit("usb2")})
+            with patch.object(native, "pads", return_value=[]):
+                router.reconcile(self.all)
+                self.assertFalse(active)
 
     def test_native_route_needs_backend_and_pad(self):
         with patch.object(router, "inventory", return_value=FOUND):

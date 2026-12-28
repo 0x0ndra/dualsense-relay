@@ -127,6 +127,9 @@ function device(name, mac, actions) {
     "</div>"
   );
 }
+function canPower(s) {
+  return s.route === "native" ? !!s.pads.length : !!(s.pad && s.console);
+}
 function devices(s) {
   const key = JSON.stringify([
     s.pads,
@@ -194,7 +197,7 @@ function devices(s) {
     )
     .join("");
   text("toggle", s.paused || !s.active ? t("Enable", "Zapnout") : t("Pause", "Pozastavit"));
-  $("toggle").disabled = !s.pad || !s.console;
+  $("toggle").disabled = !canPower(s);
   document.querySelector('[data-do="restart"]').disabled = !s.active;
   text(
     "guide",
@@ -203,7 +206,10 @@ function devices(s) {
           "Connections will stay paused after a reboot.",
           "Připojení zůstanou pozastavená i po restartu.",
         )
-      : !s.pad || !s.console
+      : s.route === "native" && s.pads.length
+        ? t("Press PS to wake the Switch. For first pairing open Controllers → Change Grip/Order.",
+            "Stiskem PS probudíš Switch. Při prvním párování otevři Controllers → Change Grip/Order.")
+      : !canPower(s)
         ? t(
             "Select a controller and pair a console to get started.",
             "Nejdřív vyber ovladač a spáruj konzoli.",
@@ -257,6 +263,8 @@ function render(s) {
     s.consoleUp,
     s.consoleUp
       ? t("Connected", "Připojeno")
+      : s.route === "native"
+        ? s.padUp ? t("Waiting for console", "Čekám na konzoli") : t("Disconnected", "Odpojeno")
       : s.console
         ? t("Disconnected", "Odpojeno")
         : t("Unpaired", "Nespárováno"),
@@ -264,7 +272,8 @@ function render(s) {
   const native = s.route === "native";
   const count = Object.values(s.consoleLinks || {}).filter(Boolean).length;
   text("consoleHint", native
-    ? (count ? count + " × " : "") + "Switch 2 Pro Controller"
+    ? (count ? count + " × " : "") + "Switch 2 Pro Controller" +
+      (count && !s.consoleUp ? t(" total", " celkem") : "")
     : s.console ? "Pro Controller" : t("Pair console", "Spárovat konzoli"));
   document.querySelector(".hero h1").textContent = "DualSense" + (s.player ? " " + s.player : "");
   document.querySelector("#console").previousElementSibling.textContent = native
@@ -292,7 +301,7 @@ function render(s) {
     : backup ? t("Backup", "Záloha") : s.paused
     ? t("Paused", "Pozastaveno")
     : !s.active
-      ? s.pad && s.console
+      ? canPower(s)
         ? t("Stopped", "Zastaveno")
         : t("Pairing required", "Čeká na spárování")
       : s.padUp && s.consoleUp
@@ -314,14 +323,14 @@ function render(s) {
   if (b !== null) $("battery").querySelector("b").style.width = b + "%";
   graph(s.gaps);
   text("rumble", s.settings.DS_RUMBLE + " %");
-  text("trigger", profiles[s.profile ?? s.settings.DS_TRIGGER_MODE]);
+  text("trigger", native && s.padUp && s.profile == null ? "–" : profiles[s.profile ?? s.settings.DS_TRIGGER_MODE]);
   text("motion", s.settings.DS_MOTION ? t("On", "Zapnuto") : t("Off", "Vypnuto"));
   relayControls.render(s);
   livePanel.render(s);
   devices(s);
   const locked = offline || backup || standby || !!s.pro2?.testRunning;
   document.querySelector('[data-do="power"]').disabled = locked;
-  $("toggle").disabled = locked || !s.pad || !s.console;
+  $("toggle").disabled = locked || !canPower(s);
   if (standby) text("guide", t("Switch gameplay to Auto to use the BT500.", "Pro hraní přes BT500 zvol režim Automaticky."));
   if (offline || backup)
     text("guide", selected?.blocked
@@ -666,7 +675,7 @@ document.addEventListener("click", (e) => {
   if (action === "submit") return perform(pending);
   if (["choose", "cancel"].includes(action)) return perform({ action, mac: value });
   if (action === "power") {
-    if (!state.pad || !state.console) {
+    if (!canPower(state)) {
       location.hash = "devices";
       return toast(
         t(

@@ -45,6 +45,32 @@ def colors_path(radio, mac):
     return profile_path(radio, mac).with_suffix(".color")
 
 
+def edition_path(radio, mac):
+    return profile_path(radio, mac).with_suffix(".edition")
+
+
+@lru_cache(maxsize=1)
+def editions():
+    # Optional local photos. Never fetch external assets from an admin session.
+    public = Path(__file__).parent / "public"
+    return sorted(
+        p.stem.removeprefix("edition-")
+        for p in public.glob("edition-*.png")
+        if re.fullmatch("edition-[a-z0-9-]{1,36}", p.stem) and p.is_file()
+    )
+
+
+def edition(radio, mac):
+    path = edition_path(radio, mac)
+    try:
+        key = path.read_text(encoding="ascii")
+        if key == "white" or key in editions():
+            return key
+    except (OSError, UnicodeError):
+        pass
+    return None
+
+
 def colors(radio, mac):
     path = colors_path(radio, mac)
     try:
@@ -59,6 +85,13 @@ def colors(radio, mac):
 def set_color(radio, mac, req):
     # Change one channel without overwriting the other from a stale browser.
     field, value = req.get("field"), req.get("value")
+    if field == "edition":
+        if type(value) is not str or (value != "white" and value not in editions()):
+            raise ValueError()
+        if "base" not in req or req["base"] != edition(radio, mac):
+            return {"error": "Color changed in another tab."}
+        atomic_write(edition_path(radio, mac), value)
+        return {"ok": True, "edition": value}
     if field not in ("shell", "light") or type(value) is not str:
         raise ValueError()
     if not re.fullmatch("[0-9a-f]{6}", value) and not (

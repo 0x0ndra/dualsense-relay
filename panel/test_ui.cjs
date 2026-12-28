@@ -2,6 +2,7 @@
 const { chromium } = require("playwright-core");
 const assert = require("node:assert/strict");
 const path = require("node:path");
+const fs = require("node:fs");
 
 async function check(browser, lang, width) {
   const cs = lang === "cs";
@@ -55,6 +56,8 @@ async function check(browser, lang, width) {
     buttonDelays: [],
   };
   state.pro2 = { mode: "preview", mapping: state.mapping.slice() };
+  state.pro2.editions = fs.readdirSync(path.join(__dirname, "public"))
+    .filter(n => /^edition-[a-z0-9-]+\.png$/.test(n)).map(n => n.slice(8,-4));
   state.pro2.mapping[0] = 28;
   state.pro2.mapping[19] = 29;
   state.pro2.mapping[20] = 30;
@@ -84,6 +87,12 @@ async function check(browser, lang, width) {
     if (action === "pro2Color") {
       const {field, value, base} = route.request().postDataJSON();
       assert.equal(mac, "Second");
+      if (field === "edition") {
+        assert.equal(base, state.players[1].edition ?? null);
+        assert.ok(value === "white" || state.pro2.editions.includes(value));
+        state.players[1].edition = value;
+        return route.fulfill({ json: {ok: true, edition: value} });
+      }
       const colors = state.players[1].colors;
       const index = field === "shell" ? 0 : 1;
       assert.equal(colors[index], base);
@@ -172,7 +181,7 @@ async function check(browser, lang, width) {
     for (const mode of ["onboard", "automatic"]) {
       await click(mode);
       await click("submit");
-      await page.locator("dialog").waitFor({ state: "hidden" });
+      await page.locator("#modal").waitFor({ state: "hidden" });
       await page.locator('[data-do="' + mode + '"][aria-pressed=true]').waitFor();
       assert.equal(state.route, mode);
     }
@@ -187,15 +196,15 @@ async function check(browser, lang, width) {
     await click("scan");
     await click("submit");
     await click("choose");
-    await page.locator("dialog").waitFor({ state: "hidden" });
+    await page.locator("#modal").waitFor({ state: "hidden" });
     await click("console");
     await click("submit");
     await click("cancel");
-    await page.locator("dialog").waitFor({ state: "hidden" });
+    await page.locator("#modal").waitFor({ state: "hidden" });
     await click("console");
     await click("submit");
     await click("choose");
-    await page.locator("dialog").waitFor({ state: "hidden" });
+    await page.locator("#modal").waitFor({ state: "hidden" });
     assert.deepEqual(actions, [
       ["scan", undefined],
       ["choose", "Other pad"],
@@ -308,6 +317,8 @@ async function check(browser, lang, width) {
       pad.tuning = [128,128,128,128,128,128,128,0,0,0,0];
       pad.games = {};
       pad.colors = ["ffffff", "auto"];
+      pad.consoleUp = true;
+      pad.profile = pad.index === 0 ? 0 : 3;
     }
     state.players[0].mapping[10] = 10;
     state.players[0].buttonDelays = [1000, 2000, 3000, 5500];
@@ -329,6 +340,21 @@ async function check(browser, lang, width) {
     assert.match(await page.locator(".timing h2").innerText(), /DualSense 2/);
     assert.match(await page.locator("#battery").innerText(), /60/);
     assert.match(await page.locator("#consoleHint").innerText(), /2 × Switch 2 Pro/);
+    // Both pads reach the Pi, but only the first one reaches the console.
+    state.console = "";
+    state.consoleLinks.usb2 = false;
+    state.players[1].consoleUp = false;
+    await page.evaluate(() => poll());
+    await page.waitForFunction(() => state.player === 2 && !state.consoleUp);
+    assert.equal(await page.locator("#consoleStatus").evaluate(el=>el.classList.contains("on")), false);
+    assert.match(await page.locator("#trigger").innerText(), /Click|Cvaknutí/);
+    assert.equal(await page.locator("#toggle").isDisabled(), false);
+    await page.locator('[data-player="1"]').click();
+    assert.match(await page.locator("#trigger").innerText(), /Off|Vypnuto/);
+    assert.equal(await page.locator("#consoleStatus").evaluate(el=>el.classList.contains("on")), true);
+    state.consoleLinks.usb2 = true;
+    state.players[1].consoleUp = true;
+    await page.locator('[data-player="2"]').click();
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
     await page.locator('nav a[href="#map"]').click();
     await page.locator('#map.pro2 .ds [data-press="circle"].lit').waitFor();
@@ -382,17 +408,29 @@ async function check(browser, lang, width) {
     await page.locator(".pad-surface strong").first().getByText("GL").waitFor();
     const tune = page.locator(".tuning");
     const color = (field,value) => page.locator(`[data-field="${field}"] button[value="${value}"]`);
-    await color("shell","9457ff").click();
+    const gallery = state.pro2.editions.includes("wolverine");
+    if (gallery) {
+      await page.locator(".edition-name button").click();
+      await page.locator(".edition-tabs button").nth(1).click();
+      await page.locator('.edition-grid [data-edition="wolverine"]').click();
+      await page.waitForFunction(() => state.padProfile.edition === "wolverine");
+    } else await color("shell","9457ff").click();
     await color("light","18ceff").click();
     await page.waitForFunction(() => state.padProfile.colors[1] === "18ceff");
-    assert.deepEqual(state.players[1].colors, ["9457ff","18ceff"]);
+    assert.deepEqual(state.players[1].colors, [gallery ? "ffffff" : "9457ff","18ceff"]);
     assert.deepEqual(state.players[0].colors, ["ffffff","auto"]);
     await page.locator('[data-player="1"]').click();
     assert.equal(await color("light","auto").getAttribute("aria-pressed"), "true");
+    if (gallery) assert.equal(await page.locator(".edition-name strong").innerText(),"White");
     await page.locator('[data-player="2"]').click();
     await page.reload();
-    await page.locator('.colors [value="9457ff"][aria-pressed="true"]').waitFor();
-    assert.equal(await page.locator(".paint.coat").count(), 3);
+    if (gallery) {
+      await page.locator('.favorites [data-edition="wolverine"][aria-pressed="true"]').waitFor();
+      assert.equal(await page.locator('.paint.edition image[href="/edition-wolverine.png"]').count(),3);
+    } else {
+      await page.locator('.colors [value="9457ff"][aria-pressed="true"]').waitFor();
+      assert.equal(await page.locator(".paint.coat").count(), 3);
+    }
     if (process.env.TUNE_SHOTS && [320,390,1280].includes(width)) {
       const langNow = await page.locator("html").getAttribute("lang");
       await page.locator(".colors").screenshot({path: path.join(process.env.TUNE_SHOTS,"colors-"+langNow+"-"+width+".png")});

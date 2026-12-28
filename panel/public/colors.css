@@ -79,3 +79,67 @@
   .swatches { grid-template-columns: repeat(5, 1fr); gap: 4px; }
   .colors h2 { font-size: 17px; gap: 4px; }
 }
+
+/* Use a registered local photo in all three views, behind live feedback. */
+.use-edition .hero img.pad, .use-edition .color-preview img { opacity: 0; }
+.use-edition .ds .map-pad::before { background-image: none; }
+.paint.edition { filter: drop-shadow(0 11px 9px #0006); }
+.use-edition .color-preview {
+  background: radial-gradient(ellipse at 50% 40%,color-mix(in srgb,var(--accent) 25%,#292b2f),#101113 77%);
+}
+.edition-pick { min-width: 0; margin-top: 20px; }
+.edition-name, .edition-head, .edition-tabs { display: flex; align-items: center; gap: 8px; }
+.edition-name, .edition-head { justify-content: space-between; }
+.edition-name { flex-wrap: wrap; }
+.edition-name strong { display: block; font-size: 17px; letter-spacing: -.3px; }
+.edition-name small { color: var(--muted); font-size: 12px; }
+.edition-name button { padding: 9px 12px; }
+.edition-name button span { color: var(--lime); font-variant-numeric: tabular-nums; }
+.favorites, .edition-grid {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+  grid-template-columns: repeat(auto-fit,minmax(0,1fr));
+}
+.favorites button, .edition-grid button {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  background: #101113;
+  border: 1px solid var(--line);
+  padding: 8px 0;
+  border-radius: 12px;
+}
+.favorites svg, .edition-grid svg { width: 100%; aspect-ratio: 900/578; pointer-events: none; }
+.favorites button:is(:hover,[aria-pressed=true]), .edition-grid button:is(:hover,[aria-pressed=true]) {
+  background: radial-gradient(ellipse at center,color-mix(in srgb,var(--accent) 26%,#242529),#141518);
+  border-color: #676970;
+}
+.favorites button[aria-pressed=true], .edition-grid button[aria-pressed=true] {
+  border-color: var(--lime);
+  box-shadow: inset 0 0 0 1px var(--lime);
+}
+.edition-dialog { width: min(940px,95vw); max-height: 90dvh; padding: 22px; }
+.edition-dialog[open] { display: flex; flex-direction: column; }
+.edition-head h2 { font-size: 20px; }
+.edition-head button { font-size: 22px; padding: 3px 11px; }
+.edition-tabs { margin: 15px 0 3px; flex-wrap: wrap; gap: 5px; }
+.edition-tabs button { font-size: 14px; padding: 8px 14px; border: 0; background: transparent; color: var(--muted); }
+.edition-tabs button[aria-pressed=true] { color: #141615; background: var(--lime); }
+.edition-grid { overflow: auto; overscroll-behavior: contain; grid-template-columns: repeat(4,minmax(0,1fr)); padding: 4px; }
+.edition-grid button { font-size: 13px; padding: 12px 5px; gap: 10px; }
+.edition-grid button:focus-visible { outline-offset: 0; }
+@media (max-width: 780px) {
+  .edition-dialog { padding: 14px; }
+  .edition-grid { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  .edition-name strong { font-size: 15px; }
+  .favorites { gap: 5px; }
+  .edition-tabs button { padding: 8px; font-size: 12px; }
+}
+@media (max-width: 540px) {
+  .edition-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .edition-grid button { font-size: 12px; }
+  .favorites button { min-height: 44px; border-radius: 9px; }
+  .edition-head h2 { font-size: 17px; }
+}

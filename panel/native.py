@@ -41,7 +41,7 @@ def pads(pi):
 def slots(pi):
     """One backend per bonded pad, limited by the registered BT500 adapters."""
     present = [s for s in USB if (radios.ETC / s / "radio").is_file()]
-    return present[: max(1, len(pads(pi)))]
+    return present[: len(pads(pi))]
 
 
 def active(slot=None):
@@ -62,7 +62,8 @@ def stop():
 
 
 def sync(pi):
-    wanted = slots(pi)
+    # A hotplug, a router reload or a reboot must not undo an explicit pause.
+    wanted = [] if pi.pause.exists() else slots(pi)
     for slot in USB:
         if slot not in wanted and active(slot):
             command("systemctl", "stop", unit(slot), timeout=20)

@@ -17,7 +17,8 @@ install -m 644 switch-pad-input@.service /etc/systemd/system/
 install -m 644 "$checkout/build-pro/relay-pro2.so" "$dir/relay-pro2.so.new"
 mv -T "$dir/relay-pro2.so.new" "$dir/relay-pro2.so"
 install -m 644 admin.py input_test.py radios.py router.py pro2.py meter.py padstream.py web.py "$dir/"
-install -m 644 public/{colors.css,colors.js,tuning.css,tuning.js,pro2.js,pro2.css,style.css,remap.js,inputs.js,app.js,map.js,radios.js,index.html,locale.js} "$dir/public/"
+install -m 644 public/{colors.css,editions.js,colors.js,tuning.css,tuning.js,pro2.js,pro2.css,style.css,remap.js,inputs.js,app.js,map.js,radios.js,index.html,locale.js} "$dir/public/"
+install -m 644 native.py "$dir/"
 systemctl daemon-reload
 systemd-analyze verify switch-pad-input@pi.service switch-pad-input@usb1.service
 systemctl try-restart switch-pad-router.service switch-pad-web.service

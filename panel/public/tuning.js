@@ -170,8 +170,9 @@ const padTuning = (() => {
     current = pad.tuning;
     online = s.active && pad.connected;
     q("h2").textContent = "DualSense " + s.player + " · " + t("Stick response", "Odezva páček");
-    q(".tune-title small").textContent = !online ? t("Offline", "Odpojeno") : pad.applied
-      ? t("Active in game", "Aktivní ve hře") : t("Waiting for the bridge", "Čeká na potvrzení z Pi");
+    q(".tune-title small").textContent = !online ? t("Offline", "Odpojeno")
+      : !pad.applied ? t("Waiting for the bridge", "Čeká na potvrzení z Pi")
+      : s.consoleUp ? t("Active in game", "Aktivní ve hře") : t("Waiting for console", "Čekám na konzoli");
     const redraw = switched || inherited !== s.settings.DS_DEADZONE || (!changed() && !same(current, base));
     inherited = s.settings.DS_DEADZONE;
     if (switched || !changed()) {

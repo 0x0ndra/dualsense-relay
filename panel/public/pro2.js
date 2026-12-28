@@ -138,8 +138,8 @@ const pro2 = (() => {
     if (!s.padProfile) return t("Pair a DualSense to edit its layout.", "Pro úpravu rozložení spáruj DualSense.");
     const label = "DualSense " + s.player + " · ";
     if (!s.padUp) return label + t("Applies on connection", "Použije se po připojení");
-    if (s.padProfile.applied) return label + t("Active in game", "Aktivní ve hře");
-    return label + t("Reconnect to activate the profile", "Pro aktivaci profilu ovladač znovu připoj");
+    if (!s.padProfile.applied) return label + t("Waiting for the bridge", "Čeká na potvrzení z Pi");
+    return label + (s.consoleUp ? t("Active in game", "Aktivní ve hře") : t("Waiting for console", "Čekám na konzoli"));
   }
   function render(s) {
     nativeMode = s.route === "native";

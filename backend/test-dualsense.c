@@ -328,6 +328,7 @@ static void pad_profiles(void) {
     g_autofree char *path = g_build_filename(dir, "pro2-map-10:11:12:13:14:15.csv", NULL);
     g_autofree char *env = g_build_filename(dir, "bridge.env", NULL);
     g_autofree char *ack = g_build_filename(dir, "profile", NULL);
+    g_autofree char *trigger = g_build_filename(dir, "trigger", NULL);
     g_autofree char *color = g_build_filename(dir, "pro2-map-10:11:12:13:14:15.color", NULL);
     g_assert_true(g_file_set_contents(color, "ffffff,ff0080", -1, NULL));
     g_autofree char *old = g_strdup(g_getenv("RUNTIME_DIRECTORY"));
@@ -352,6 +353,11 @@ static void pad_profiles(void) {
     g_assert_true(g_file_get_contents(ack, &confirmed, &length, NULL));
     g_assert_cmpmem(confirmed, 17, second, 17);
     g_assert_cmpmem(confirmed+17, length-17, encoder.map.to, DS_INPUTS);
+    g_autofree char *mode = NULL;
+    g_assert_true(g_file_get_contents(trigger, &mode, &length, NULL));
+    g_assert_cmpuint(length, ==, 18);
+    g_assert_cmpmem(mode, 17, second, 17);
+    g_assert_cmpuint(mode[17], ==, DS_REACTIVE);
     g_assert_true(g_file_set_contents(other, base, -1, NULL));
     g_assert_true(g_file_set_contents(path, "1,2", -1, NULL));
     save_gain(dir, "DS_MAP=0,1,2,3,4,5,6,7,8,9,10,11,12,13,19,15,16,17,18,1,2,20,21,22,23,24,25,26,27\n");
@@ -404,7 +410,21 @@ static void pad_profiles(void) {
     save_gain(dir, "DS_RUMBLE=75\n");
     g_assert_cmpuint(encoder.map.to[10], ==, DS_B);
     g_assert_cmpuint(encoder.tuning.center[0], ==, 0);
+    uint8_t released[79];
+    memcpy(released, sample, sizeof(sample));
+    released[12] = 0;
+    const uint8_t crc[] = {0x1e,0x9c,0x1a,0x18};
+    memcpy(released+75, crc, sizeof(crc));
+    for (int i = 0; i < 2; ++i) {
+        g_assert_cmpint(write(data[1], i ? released : sample, sizeof(sample)), ==, sizeof(sample));
+        g_assert_true(g_main_context_iteration(NULL, FALSE));
+    }
+    g_clear_pointer(&mode,g_free);
+    g_assert_true(g_file_get_contents(trigger, &mode, &length, NULL));
+    g_assert_cmpuint(length, ==, 18);
+    g_assert_cmpuint(mode[17], ==, DS_CLICK);
     ds_source_close();
+    g_assert_false(g_file_test(trigger, G_FILE_TEST_EXISTS));
     g_assert_false(g_file_test(ack, G_FILE_TEST_EXISTS));
     if (old) g_setenv("RUNTIME_DIRECTORY",old,TRUE);
     else g_unsetenv("RUNTIME_DIRECTORY");

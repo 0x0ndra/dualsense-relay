@@ -24,7 +24,7 @@ const padColors = (() => {
       ${fields.map(([field, label]) => `<div class="palette" role="group" aria-label="${label}" data-field="${field}">
         <h3>${label}<output></output></h3><div class="swatches"></div></div>`).join("")}
       <small>${t("Saved per controller. A low battery always turns the light red.",
-        "Barvy se ukládají pro každý ovladač zvlášť. Slabou baterii vždy ohlásí červená.")}</small>
+        "Vzhled a osvětlení se ukládají pro každý ovladač zvlášť. Slabou baterii vždy ohlásí červená.")}</small>
     </div>`;
   document.querySelector(".tuning").before(root);
   const image = document.querySelector(".hero img.pad");
@@ -32,16 +32,12 @@ const padColors = (() => {
   miniature.removeAttribute("class");
   root.querySelector(".color-preview").append(miniature);
 
-  // Follow the same art coordinates as the live input layer. Only the shell
-  // is tinted. Clear buttons, sticks and live input markers sit outside it.
+  // Photos and the public vector illustration share the original input
+  // projections. Only the illustration needs the shell tint.
   const [w,h] = padArt.sourceSize;
   const photo = w === 1200;
-  const wing = photo
-    ? "M449 121Q441 110 423 112Q367 117 314 131C264 241 229 369 240 476Q246 540 271 559Q300 584 311 547C341 451 377 357 431 292Q472 251 467 221Z"
-    : "M339 96L297 93Q245 92 218 151Q168 255 158 373Q150 443 188 444Q209 448 231 403L277 320Q287 304 307 294A59 59 0 0 1 367 209Z";
-  const touch = photo
-    ? "M461 111Q600 90 739 111Q747 120 743 139L723 229Q716 257 686 257H514Q483 257 476 229L456 132Q454 119 461 111Z"
-    : "M339 95Q450 81 561 95L535 185Q531 201 514 201H386Q369 201 365 185Z";
+  const wing = "M339 96L297 93Q245 92 218 151Q168 255 158 373Q150 443 188 444Q209 448 231 403L277 320Q287 304 307 294A59 59 0 0 1 367 209Z";
+  const touch = "M339 95Q450 81 561 95L535 185Q531 201 514 201H386Q369 201 365 185Z";
   const bar = photo
     ? "M453 126L472 226Q478 260 513 260H687Q722 260 728 226L747 126"
     : "M339 103L361 192Q365 210 387 210H513Q535 210 539 192L561 103";
@@ -50,22 +46,30 @@ const padColors = (() => {
     const x = px > w/2 ? w-px : px;
     return `M${x-r} ${y}a${r} ${r} 0 1 0 ${2*r} 0a${r} ${r} 0 1 0 ${-2*r} 0`;
   }).join("");
+  const shell = photo ? "" : `<path fill-rule="evenodd" d="${wing} ${holes(["up","down","left","right"])}"/>
+      <path fill-rule="evenodd" transform="translate(${w} 0) scale(-1 1)" d="${wing} ${holes(["circle","cross","triangle","square"])}"/><path d="${touch}"/>`;
+  if (photo) {
+    // Exclude the white studio floor on the Direct store product shots.
+    document.body.insertAdjacentHTML("beforeend", `<svg width="0" height="0" aria-hidden="true">
+      <defs><clipPath id="pad-outline"><path d="M170 40H1030V480L968 493Q945 578 865 574L817 451H383L335 574Q255 578 232 493L170 480Z"/></clipPath></defs>
+    </svg>`);
+  }
   function layers(host, cls) {
     const svg = (name, body) => `<svg class="${cls} paint ${name}" viewBox="0 0 ${w} ${h}" aria-hidden="true">${body}</svg>`;
-    host.insertAdjacentHTML("afterbegin", svg("coat", `<path fill-rule="evenodd" d="${wing} ${holes(["up","down","left","right"])}"/>
-      <path fill-rule="evenodd" transform="translate(${w} 0) scale(-1 1)" d="${wing} ${holes(["circle","cross","triangle","square"])}"/><path d="${touch}"/>`) +
+    host.insertAdjacentHTML("afterbegin", svg(photo ? "edition" : "coat", shell) +
       svg("strip", `<path fill="none" stroke-width="7" d="${bar}"/>`));
   }
   layers(root.querySelector(".color-preview"), "sample");
   layers(document.querySelector(".ds .map-pad"), "diagram");
   layers(image.parentElement, "pad");
-  // A hero image is a positioned sibling. Keep the paint above it, below input.
   image.after(...image.parentElement.querySelectorAll(".paint"));
   const paints = document.querySelectorAll(".paint");
-  let mac, pair, revision = 0, pending = false;
-  paint(null);
+  const gallery = photo ? padEditions.mount(root, value => save(2,value)) : null;
+  let mac, pair, edition, displayed, revision = 0, pending = false;
   const palettes = [...root.querySelectorAll(".palette")];
+  palettes[0].hidden = photo;
   palettes.forEach((group,i) => {
+    if (group.hidden) return;
     for (const [value,label] of fields[i][2]) {
       const button = document.createElement("button");
       button.type = "button";
@@ -77,15 +81,23 @@ const padColors = (() => {
       group.querySelector(".swatches").append(button);
     }
   });
-  function paint(colors) {
+  function paint(colors, item) {
     pair = colors;
     const [shell,light] = colors || ["ffffff","auto"];
+    document.body.classList.toggle("use-edition", !!item);
+    image.alt = item ? item.name : t("Wireless game controller","Bezdrátový ovladač");
     for (const layer of paints) {
-      const coat = layer.classList.contains("coat");
-      layer.style.display = (coat ? shell === "ffffff" : light === "auto") ? "none" : "";
-      if (coat) layer.style.fill = "#" + shell;
-      else layer.style.stroke = light === "auto" ? "" : "#" + light;
+      if (layer.classList.contains("edition")) {
+        if (item !== displayed) layer.innerHTML = item ? padEditions.picture(item) : "";
+      } else if (layer.classList.contains("coat")) {
+        layer.style.display = shell === "ffffff" ? "none" : "";
+        layer.style.fill = "#" + shell;
+      } else {
+        layer.style.display = light === "auto" ? "none" : "";
+        layer.style.stroke = layer.style.color = light === "auto" ? "" : "#" + light;
+      }
     }
+    displayed = item;
     if (!pair) return;
     palettes.forEach((group,i) => {
       for (const b of group.querySelectorAll("button")) {
@@ -95,31 +107,42 @@ const padColors = (() => {
       }
     });
   }
+  paint(null);
   function update(s) {
     if (pending) return;
     const pad = s.route === "native" && s.padProfile;
     root.hidden = !pad?.colors;
     if (root.hidden) {
-      if (mac) paint(null);
+      if (mac) {
+        gallery?.(s,null);
+        paint(null);
+      }
       mac = null;
       return;
     }
     mac = s.pads[pad.index];
-    root.querySelector("b").textContent = "DualSense " + s.player + " · " + t("Colors", "Barvy");
+    edition = pad.edition ?? null;
+    root.querySelector("b").textContent = "DualSense " + s.player + " · " +
+      (photo ? t("Design", "Vzhled") : t("Colors", "Barvy"));
     root.querySelector("h2 small").textContent = id(mac);
-    if (pair?.join() !== pad.colors.join()) paint(pad.colors);
+    const item = gallery?.(s,mac);
+    if (item !== displayed || pair?.join() !== pad.colors.join()) paint(pad.colors,item);
   }
   async function save(i, value) {
-    if (saving || pending || value === pair[i]) return;
+    const isEdition = i === 2;
+    const base = isEdition ? edition : pair[i];
+    if (saving || pending || value === base) return;
     pending = root.inert = true;
     try {
-      const result = await request({action:"pro2Color", mac, field:fields[i][0], value, base:pair[i]});
-      if (!result.ok || !result.colors) throw Error(t("Save not confirmed.", "Uložení se nepotvrdilo."));
+      const field = isEdition ? "edition" : fields[i][0];
+      const result = await request({action:"pro2Color", mac, field, value, base});
+      if (!result.ok || (isEdition ? result.edition !== value : result.colors?.[i] !== value))
+        throw Error(t("Save not confirmed.", "Uložení se nepotvrdilo."));
       revision++;
       if (state.pads[state.padProfile?.index] === mac) {
-        state.padProfile.colors = result.colors;
+        if (isEdition) state.padProfile.edition = value;
+        else state.padProfile.colors = result.colors;
         radioPanel.render(state);
-        paint(result.colors);
       }
     } catch (e) {
       toast(e.message);

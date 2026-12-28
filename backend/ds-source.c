@@ -74,6 +74,20 @@ static const char *metrics_dir(void) {
     return dir ? dir : "/run/switch-pad-metrics";
 }
 
+/* Trigger selection is local to the connected pad and survives a layout edit.
+ * Publish only on connect and profile changes, never on ordinary reports. */
+static void publish_trigger(void) {
+    if (!profile_file || !g_getenv("RUNTIME_DIRECTORY")) return;
+    g_autofree char *path = g_build_filename(metrics_dir(), "trigger", NULL);
+    char record[18];
+    memcpy(record, source, 17);
+    record[17] = (char)effects.profile;
+    if (!g_file_set_contents(path, record, sizeof(record), NULL)) {
+        g_unlink(path);
+        log_event("trigger_status_error", "Could not confirm trigger profile");
+    }
+}
+
 static void start_timeline(void) {
     g_autofree char *path = g_build_filename(metrics_dir(), "buttons", NULL);
     int fd = open(path, O_RDWR | O_CREAT | O_EXCL |
@@ -464,7 +478,9 @@ static void drop(void) {
     }
     if (profile_file && g_getenv("RUNTIME_DIRECTORY")) {
         g_autofree char *ack = g_build_filename(metrics_dir(), "profile", NULL);
+        g_autofree char *trigger = g_build_filename(metrics_dir(), "trigger", NULL);
         g_unlink(ack);
+        g_unlink(trigger);
     }
     g_clear_pointer(&profile_file, g_free);
     g_clear_pointer(&color_file, g_free);
@@ -520,6 +536,7 @@ static gboolean process_input(const uint8_t *packet, size_t size) {
         }
         if (action == DS_NEXT_PROFILE) {
             effects.profile = (effects.profile + 1) % DS_PROFILES;
+            publish_trigger();
             static const char *names[] = {"off", "resistance", "reactive", "click"};
             log_event("source_trigger", names[effects.profile]);
             if (confirm && state->vibration && gain) confirm_until = now + 65000;
@@ -636,6 +653,7 @@ gboolean ds_source_take(int index, int client, const char *address, uint8_t leve
     if (channels[0] >= 0 && channels[1] >= 0) {
         last_change = g_get_monotonic_time();
         connected_at = last_change;
+        publish_trigger();
         dirty = TRUE;
         if (shared_pads) close_listeners(); /* the next backend may listen now */
         if (on_ready) on_ready();

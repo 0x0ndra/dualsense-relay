@@ -151,6 +151,20 @@ class Games(unittest.TestCase):
         pro2.colors_path(self.pi, DS).write_text("bad")
         self.assertEqual(pro2.colors(self.pi, DS), ["ffffff", "auto"])
 
+    def test_local_edition_validation_and_conflict(self):
+        with patch.object(pro2, "editions", return_value=["edge"]):
+            req = dict(field="edition", value="edge", base=None)
+            self.assertTrue(pro2.set_color(self.pi, DS, req)["ok"])
+            self.assertIn("error", pro2.set_color(self.pi, DS, req))
+            self.assertIsNone(pro2.edition(self.pi, OTHER))
+            self.assertEqual(pro2.edition(self.pi, DS), "edge")
+            self.assertEqual(pro2.colors(self.pi, DS), ["ffffff", "auto"])
+            for value in ("../edge", "https://example.org", "missing", None):
+                with self.assertRaises(ValueError):
+                    pro2.set_color(self.pi, DS, dict(req, value=value))
+            pro2.set_color(self.pi, DS, dict(req, value="white", base="edge"))
+            self.assertEqual(pro2.edition(self.pi, DS), "white")
+
     def test_only_selected_bond_can_supply_measurement(self):
         jobs = admin.Jobs(self.pi)
         jobs.other.target = 9

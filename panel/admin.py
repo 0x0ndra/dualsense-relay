@@ -195,6 +195,7 @@ class Jobs:
                     pro2.profile_path(self.radio, arg).unlink(missing_ok=True)
                     pro2.presets_path(self.radio, arg).unlink(missing_ok=True)
                     pro2.colors_path(self.radio, arg).unlink(missing_ok=True)
+                    pro2.edition_path(self.radio, arg).unlink(missing_ok=True)
                 if self.radio.config()["GAMEPAD_MAC"] == arg:
                     self.radio.update({"GAMEPAD_MAC": ""})
             elif action == "forgetConsole":
@@ -511,12 +512,15 @@ def pro2_status(jobs, result):
     )
     players = result.get("players", [])
     if players:
-        # Either BT500 can serve either pad. Match the private acknowledgement
-        # by controller identity and exact layout, never by USB or view order.
-        confirmed = {}
+        # A layout edit must not lose the console link. Match the pad first,
+        # then check the layout and the current trigger profile separately.
+        owners = {}
         for slot in USB:
+            path = native.state(slot)
             with suppress(OSError):
-                confirmed[native.state(slot).with_name("profile").read_bytes()] = slot
+                ack = path.with_name("profile").read_bytes()
+                if len(ack) in (17 + len(shared), 17 + len(shared) + len(pro2.NEUTRAL)):
+                    owners[ack[:17]] = (slot, ack[17:])
         for player, meter in zip(players, (jobs.meter, jobs.other), strict=False):
             mac = result["pads"][player["index"]]
             layout, tuning = pro2.read_profile(radio, mac, shared)
@@ -524,12 +528,26 @@ def pro2_status(jobs, result):
             player["tuning"] = tuning
             player["games"] = pro2.presets(radio, mac)
             player["colors"] = pro2.colors(radio, mac)
+            player["edition"] = pro2.edition(radio, mac)
             suffix = [] if tuning == pro2.NEUTRAL else tuning
-            slot = confirmed.get(mac.encode("ascii") + bytes(layout + suffix))
-            player["applied"] = slot is not None
+            identity = mac.encode("ascii")
+            slot, applied = owners.get(identity, (None, None))
+            online = bool(slot and result["active"] and player["connected"])
+            player["applied"] = online and applied == bytes(layout + suffix)
+            player["consoleUp"] = online and result["consoleLinks"][slot]
+            player["profile"] = None
+            if online:
+                with suppress(OSError):
+                    trigger = native.state(slot).with_name("trigger").read_bytes()
+                    if (
+                        len(trigger) == 18
+                        and trigger[:17] == identity
+                        and trigger[17] < len(PROFILES)
+                    ):
+                        player["profile"] = trigger[17]
             player["buttonDelays"] = (
                 button_delays(native.state(slot).with_name("buttons"))
-                if slot and result["consoleLinks"][slot] and player["connected"]
+                if player["consoleUp"] and player["applied"]
                 else None
             )
             meter.preview.configure((layout, *options, tuning))
@@ -538,6 +556,7 @@ def pro2_status(jobs, result):
     return {
         "mapping": shared,
         "mode": "preview",
+        "editions": pro2.editions(),
         "testAvailable": "usb1" in result["radios"] and input_test.HELPER.is_file(),
         "testRunning": result["radios"][radio.slot]["testing"],
     }
