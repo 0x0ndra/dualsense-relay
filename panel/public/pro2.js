@@ -99,8 +99,12 @@ const pro2 = (() => {
   function renderDevice(s) {
     const radio = s.radios?.[s.slot];
     testing = !!s.pro2?.testRunning;
-    device.hidden = !s.pro2?.testAvailable || (!testing && (s.active || !!s.console));
+    const pi = s.slot === "pi";
+    device.hidden = !s.pro2?.testAvailable || (!testing && (pi
+      ? !s.active || s.padUp || s.consoleUp
+      : s.active || !!s.console));
     if (device.hidden) return;
+    device.querySelector("strong").textContent = pi ? "DualSense · Raspberry Pi" : "DualSense · BT500";
     const start = device.querySelector(".start");
     const pulse = device.querySelector(".pulse");
     const offline = !radio?.present || radio.blocked || s.paused;
@@ -113,6 +117,8 @@ const pro2 = (() => {
       ? t("Check the adapter in Devices.", "Zkontroluj adaptér v Zařízeních.")
       : !s.pad
         ? t("Pair a DualSense in Devices first.", "Nejdřív v Zařízeních spáruj DualSense.")
+        : !testing && pi
+          ? t("Test the paired controller without the console. Gameplay resumes automatically after the test.", "Ověř spárovaný ovladač bez konzole. Po testu se herní režim sám obnoví.")
         : !testing
           ? t("Try the controller without a console. The test stops automatically.", "Ovladač vyzkoušíš i bez konzole. Test se ukončí sám.")
           : !live

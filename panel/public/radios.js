@@ -6,11 +6,28 @@ const radioPanel = (() => {
   const chosen = new URL(location.href).searchParams.get("slot");
   let slot = Object.hasOwn(names, chosen) ? chosen : null;
   let previous;
+  const routeBar = document.createElement("div");
+  routeBar.className = "game-route";
+  routeBar.hidden = true;
+  routeBar.innerHTML = `
+    <strong>${t("Gameplay", "Hraní")}</strong>
+    <div role="group" aria-label="${t("Bluetooth for gameplay", "Bluetooth pro hraní")}">
+      <button type="button" data-do="automatic">${t("Auto", "Automaticky")}</button>
+      <button type="button" data-do="onboard">${t("Pi only", "Jen Raspberry Pi")}</button>
+    </div>`;
+  row.before(routeBar);
   row.setAttribute("aria-label", t("Bluetooth adapters", "Bluetooth adaptéry"));
 
   function render(s) {
     if (!s.radios || Object.keys(s.radios).length < 2) return;
-    const value = JSON.stringify(s.radios);
+    routeBar.hidden = !s.route;
+    for (const b of routeBar.querySelectorAll("button")) {
+      const current = b.dataset.do === s.route;
+      b.setAttribute("aria-pressed", String(current));
+      b.disabled = current || (b.dataset.do === "onboard" &&
+        (!s.radios.pi?.present || s.radios.pi.testing));
+    }
+    const value = JSON.stringify([s.route, s.radios]);
     if (previous === value) return;
     previous = value;
     row.hidden = false;
@@ -33,6 +50,8 @@ const radioPanel = (() => {
           : radio.testing ? t("Testing", "Testování")
           : radio.active
           ? t("Active", "Aktivní")
+          : s.route === "onboard" && id !== "pi" && radio.paired
+            ? t("Standby", "Záloha")
           : radio.paused
             ? t("Paused", "Pozastaveno")
             : radio.paired

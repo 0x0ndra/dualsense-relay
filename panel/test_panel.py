@@ -31,7 +31,7 @@ class Panel(unittest.TestCase):
         for mod, changes in (
             (admin, dict(ETC=root, KEYS=root, command=run, sessions={"pi": self.jobs})),
             (router, dict(ETC=root)),
-            (radios, dict(ETC=root, BLUEZ=root, KEYS=root, command=run)),
+            (radios, dict(ETC=root, BLUEZ=root, KEYS=root, RUN=root, command=run)),
             (
                 web,
                 dict(

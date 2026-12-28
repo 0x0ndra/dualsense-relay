@@ -13,6 +13,7 @@ from pathlib import Path
 from pairing import MAC, valid_bond
 
 ETC = Path("/etc/switch-pad")
+RUN = Path("/run")
 BLUEZ = Path("/var/lib/bluetooth")
 KEYS = Path("/var/lib/pcble2gamepad/pairings/0")
 SYS = Path("/sys/class/bluetooth")
@@ -118,7 +119,7 @@ class Radio:
     @property
     def metrics(self):
         suffix = "" if self.slot == "pi" else "-" + self.slot
-        return Path("/run/switch-pad-metrics" + suffix)
+        return RUN / ("switch-pad-metrics" + suffix)
 
     @property
     def binary(self):
@@ -264,6 +265,16 @@ def enroll(found):
         print(f"Assigned {hci} to {slot}")
 
 
+def input_directory(slot):
+    if slot not in ("pi", *USB):
+        raise ValueError()
+    return RUN / f"switch-pad-input-{slot}"
+
+
+def onboard_only():
+    return (ETC / "onboard-only").is_file()
+
+
 def launch(mode, slot):
     radio = profiles(inventory())[slot]
     if mode == "wait":
@@ -273,6 +284,10 @@ def launch(mode, slot):
             time.sleep(0.05)
         return 1
     if mode == "fixed" and radio.hci != radio.config().get("ADAPTER"):
+        return 1
+    if slot in USB and onboard_only():
+        return 1
+    if (input_directory(slot) / "ready").is_file():
         return 1
     if not radio.ready():
         return 1

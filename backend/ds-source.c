@@ -547,11 +547,12 @@ gboolean ds_source_listen(const bdaddr_t *local, int mgmt_index) {
         }
         g_unix_fd_add(listeners[i], G_IO_IN, accept_source, GINT_TO_POINTER(i));
     }
+    gboolean require_ready = usb || g_getenv("RELAY_INPUT_TEST") != NULL;
     if (!set_connectable(mgmt_index)) {
         log_event("source_connectable_error", strerror(errno));
-        if (usb) return FALSE;
+        if (require_ready) return FALSE;
     }
-    if (usb) {
+    if (require_ready) {
         g_autofree char *ready = g_build_filename(metrics_dir(), "ready", NULL);
         if (!g_file_set_contents(ready, "1", 1, NULL)) return FALSE;
     }

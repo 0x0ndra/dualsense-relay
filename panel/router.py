@@ -5,7 +5,8 @@ import signal
 import subprocess as sp
 from contextlib import contextmanager, suppress
 
-from radios import ETC, USB, command, inventory, profiles
+from input_test import running
+from radios import ETC, USB, command, inventory, onboard_only, profiles
 
 
 @contextmanager
@@ -23,7 +24,46 @@ def start(radio):
     command("systemctl", "start", radio.unit, timeout=20)
 
 
+def activate_onboard(pi):
+    if pi.ready() and not pi.active() and not running(pi):
+        start(pi)
+
+
+def choose_route(mode):
+    """Called under the routing lock. Only commit the override after Pi startup."""
+    radios = profiles(inventory())
+    marker = ETC / "onboard-only"
+    pi = radios["pi"]
+    if mode == "onboard":
+        if not pi.hci or running(pi):
+            raise ValueError()
+        pi.check()
+        paused = pi.pause.is_file()
+        try:
+            pi.pause.unlink(missing_ok=True)
+            activate_onboard(pi)
+            if not pi.ready() or not pi.active():
+                raise RuntimeError("The bridge failed to start. Try enabling it again.")
+            marker.touch(mode=0o600)
+        except Exception:
+            if paused:
+                pi.pause.touch()
+            raise
+    elif mode == "automatic":
+        marker.unlink(missing_ok=True)
+    else:
+        raise ValueError()
+    reconcile(radios)
+
+
 def reconcile(radios, lost=(), previous=None):
+    if onboard_only():
+        activate_onboard(radios["pi"])
+        for slot in USB:
+            if slot in radios:
+                stop(radios[slot])
+        return
+
     # Start USB first. Keep native available if neither listener came up.
     # A running game on the Pi can finish before handing over to USB.
     sources = set()
@@ -56,8 +96,8 @@ def reconcile(radios, lost=(), previous=None):
     if sources:
         if pi.active() and not pi.links(strict=True):
             stop(pi)
-    elif pi.ready() and not pi.active():
-        start(pi)
+    else:
+        activate_onboard(pi)
 
 
 def watch():

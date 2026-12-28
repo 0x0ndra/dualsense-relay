@@ -1,4 +1,4 @@
-/* Two-minute USB DualSense test. Never opens a connection to a console.
+/* Two-minute DualSense test. Never opens a connection to a console.
  * The existing source listener accepts only the configured encrypted pad. */
 #include "ds-source.h"
 #include "pro2.h"
@@ -61,7 +61,7 @@ static gboolean pulse(gpointer unused) {
 
 int main(int argc, char **argv) {
     const char *slot = g_getenv("RELAY_SLOT");
-    if (argc != 4 || (g_strcmp0(slot, "usb1") && g_strcmp0(slot, "usb2")) ||
+    if (argc != 4 || (g_strcmp0(slot, "pi") && g_strcmp0(slot, "usb1") && g_strcmp0(slot, "usb2")) ||
         !g_regex_match_simple("^hci[0-9]{1,5}$",argv[1],0,0) || bachk(argv[2])) return 2;
     int index = (int)g_ascii_strtoull(argv[1]+3, NULL, 10);
     bdaddr_t local, actual;
@@ -69,7 +69,7 @@ int main(int argc, char **argv) {
         bacmp(&local,&actual)) return 2;
     gint64 release = 0;
     controller.vibration = TRUE;
-    controller.lights = !strcmp(slot, "usb1") ? 1 : 3;
+    controller.lights = !strcmp(slot, "usb2") ? 3 : 1;
     if (!ds_source_configure(argv[3], &controller, &release, log_event)) return 2;
     loop = g_main_loop_new(NULL, FALSE);
     ds_source_set_hooks(ready, closed);

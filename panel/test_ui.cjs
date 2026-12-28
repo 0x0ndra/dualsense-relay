@@ -16,6 +16,7 @@ async function check(browser, lang, width) {
   page.setDefaultTimeout(5000);
   const state = {
     slot: "pi",
+    route: "automatic",
     radios: {
       pi: { present: true, active: true, paired: true },
       usb1: { present: true, active: false, paired: false },
@@ -71,6 +72,11 @@ async function check(browser, lang, width) {
     const { action, mac, slot } = route.request().postDataJSON();
     state.slot = slot;
     if (action === "status") return route.fulfill({ json: state });
+    if (action === "onboard" || action === "automatic") {
+      state.route = action;
+      state.job = { action, step: "done" };
+      return route.fulfill({ json: { ok: true } });
+    }
     if (action === "pro2Sample")
       return route.fulfill({ json: { input: [0, 0, 16, 0, 8, 128, 0, 8, 128] } });
     if (action === "pro2Map") {
@@ -80,10 +86,11 @@ async function check(browser, lang, width) {
     if (action === "inputs")
       return route.fulfill({ contentType: "text/event-stream", body: "" });
     if (["testStart", "testStop", "testPulse"].includes(action)) {
-      assert.equal(slot, "usb2");
+      assert.ok(["pi", "usb2"].includes(slot));
       actions.push([action, slot]);
       state.pro2.testRunning = action !== "testStop";
-      state.radios.usb2.testing = state.pro2.testRunning;
+      state.radios[slot].testing = state.pro2.testRunning;
+      state.active = slot === "pi" && !state.pro2.testRunning;
       state.padUp = state.pro2.testRunning;
       state.battery = state.padUp ? 80 : null;
       return route.fulfill({ json: { ok: true } });
@@ -128,6 +135,13 @@ async function check(browser, lang, width) {
   try {
     await page.goto("https://relay.invalid/");
     await checkView();
+    for (const mode of ["onboard", "automatic"]) {
+      await click(mode);
+      await click("submit");
+      await page.locator("dialog").waitFor({ state: "hidden" });
+      await page.locator('[data-do="' + mode + '"][aria-pressed=true]').waitFor();
+      assert.equal(state.route, mode);
+    }
     assert.deepEqual(actions, []);
     await click("scan");
     assert.equal(
@@ -212,6 +226,19 @@ async function check(browser, lang, width) {
     await page.locator(".model-tabs a").first().click();
     await page.locator(".layout-bar button:enabled").waitFor();
     assert.equal(await page.locator(".pro2-key").count(), 0);
+    if (width === 390) {
+      state.console = "Switch";
+      state.active = true;
+      await page.goto("https://relay.invalid/?slot=pi&preview=pro2#map");
+      await page.locator(".pro2-device .start:enabled").waitFor();
+      assert.match(await page.locator(".pro2-device strong").textContent(), /Raspberry Pi/);
+      await page.locator(".pro2-device .start").click();
+      await page.locator(".pro2-device .pulse:enabled").waitFor();
+      await page.locator(".pro2-device .start").click();
+      await page.locator(".pro2-device .pulse").waitFor({ state: "hidden" });
+      assert.deepEqual(actions.slice(-2), [["testStart", "pi"], ["testStop", "pi"]]);
+      assert.equal(state.active, true);
+    }
     assert.deepEqual(errors, []);
     console.log("OK", lang, width);
   } catch (e) {

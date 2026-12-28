@@ -28,7 +28,7 @@ class Radios(unittest.TestCase):
         self.root = root = Path(stack.enter_context(TemporaryDirectory()))
         stack.enter_context(patch.dict(os.environ, PAD_RADIO=PI))
         stack.enter_context(
-            patch.multiple(radios, ETC=root, KEYS=root, BLUEZ=root, SYS=root)
+            patch.multiple(radios, ETC=root, KEYS=root, BLUEZ=root, SYS=root, RUN=root)
         )
         self.run = Mock(return_value="")
         for mod in (admin, router):
@@ -78,14 +78,11 @@ class Radios(unittest.TestCase):
             "BD Address: " + BT1 if args[0] == "hciconfig" else ""
         )
         with (
-            patch.multiple(
-                input_test, HELPER=self.pi.env, RUN=self.root, command=self.run
-            ),
+            patch.multiple(input_test, HELPER=self.pi.env, command=self.run),
             patch.object(admin.pro2, "LIBRARY", self.pi.env),
         ):
-            for r in (self.pi, radio):
-                with self.assertRaises(ValueError):
-                    input_test.control(r, "testStart")
+            with self.assertRaises(ValueError):
+                input_test.control(radio, "testStart")
             self.bond(radio, DS)
             with self.assertRaises(ValueError):
                 input_test.control(radio, "testStart")
@@ -124,7 +121,7 @@ class Radios(unittest.TestCase):
             admin.dispatch({"action": "testStop"}, jobs, self.all)
             self.run.assert_called_with("systemctl", "stop", unit)
             with self.assertRaises(ValueError):
-                input_test.launch("run", "pi")
+                input_test.launch("run", "../pi")
 
     def test_input_service_restores_only_owned_adapter(self):
         self.bond(self.first, DS)
@@ -144,9 +141,7 @@ class Radios(unittest.TestCase):
         )
         props.GetAll.return_value = fields
         with (
-            patch.multiple(
-                input_test, RUN=self.root, inventory=Mock(return_value=FOUND)
-            ),
+            patch.multiple(input_test, inventory=Mock(return_value=FOUND)),
             patch.dict("sys.modules", dbus=dbus),
             patch.object(os, "execve") as run,
         ):
@@ -250,6 +245,135 @@ class Radios(unittest.TestCase):
                 self.assertEqual(radios.launch("wait", "usb1"), 1)
                 (self.root / "ready").touch()
                 self.assertEqual(radios.launch("wait", "usb1"), 0)
+
+    def test_onboard_switch_and_back(self):
+        self.bond(self.first, DS)
+        self.bond(self.second, OTHER)
+        files = [r.env for r in self.all.values()]
+        before = [f.read_bytes() for f in files]
+        active = {self.first.unit, self.second.unit}
+        self.pi.pause.touch()
+
+        def system(cmd, action, unit=None, *args, **kwargs):
+            if cmd == "hciconfig":
+                return "BD Address: " + PI
+            if cmd == "hcitool":
+                return ""
+            if action == "stop":
+                self.assertIn(self.pi.unit, active)
+                active.discard(unit)
+            if action == "start":
+                active.add(unit)
+            return "active" if unit in active else "inactive"
+
+        self.run.side_effect = system
+        with patch.object(router, "inventory", return_value=FOUND):
+            jobs, radios_by_slot = admin.session("usb1")
+            with self.assertRaises(ValueError):
+                admin.dispatch(
+                    {"action": "onboard", "unit": "other"}, jobs, radios_by_slot
+                )
+            admin.dispatch({"action": "onboard"}, jobs, radios_by_slot)
+            jobs.thread.join(2)
+            self.assertFalse(jobs.info["error"])
+            self.assertEqual(active, {self.pi.unit})
+            self.assertFalse(self.pi.pause.exists())
+            self.assertEqual(
+                admin.dispatch({"action": "status"}, jobs, radios_by_slot)["route"],
+                "onboard",
+            )
+            with patch.object(radios, "inventory", return_value=FOUND):
+                self.assertEqual(radios.launch("check", "usb1"), 1)
+            router.reconcile(self.all)
+            self.assertEqual(active, {self.pi.unit})
+            router.choose_route("automatic")
+            self.assertEqual(active, {self.first.unit, self.second.unit})
+            self.assertFalse(radios.onboard_only())
+        self.assertEqual(before, [f.read_bytes() for f in files])
+
+    def test_onboard_failure_keeps_usb(self):
+        self.pi.pause.touch()
+        with (
+            patch.object(router, "inventory", return_value=FOUND),
+            patch.object(radios.Radio, "check"),
+            patch.object(router, "stop") as stop,
+            patch.object(router, "start"),
+            self.assertRaises(RuntimeError),
+        ):
+            router.choose_route("onboard")
+        self.assertTrue(self.pi.pause.exists())
+        self.assertFalse(radios.onboard_only())
+        stop.assert_not_called()
+
+    def test_native_test_closes_restored_pairing_window(self):
+        props = Mock()
+        defaults = dict(
+            Address=PI,
+            Powered=False,
+            Pairable=True,
+            Discoverable=True,
+            Discovering=False,
+        )
+        private = dict(defaults, Pairable=False, Discoverable=False)
+        props.GetAll.side_effect = [defaults, private, dict(private, Powered=True)]
+        with (
+            patch.object(radios.Radio, "check"),
+        ):
+            path = input_test.directory("pi")
+            path.mkdir()
+            input_test.power(self.pi, props, False)
+            self.assertEqual(
+                [call.args[1:] for call in props.Set.call_args_list],
+                [("Discoverable", False), ("Pairable", False), ("Powered", True)],
+            )
+            input_test.power(self.pi, props, True)
+            props.Set.assert_called_with(
+                input_test.ADAPTER, "Powered", False, timeout=3
+            )
+            self.assertFalse((path / "restore").exists())
+            props.GetAll.side_effect = [defaults, defaults]
+            with self.assertRaises(ValueError):
+                input_test.power(self.pi, props, False)
+            self.assertFalse((path / "restore").exists())
+            props.GetAll.side_effect = [dict(private, Powered=True)] * 2
+            with patch.object(radios.Radio, "links", return_value={}):
+                input_test.power(self.pi, props, False)
+            self.assertFalse((path / "restore").exists())
+
+    def test_native_test_handoff(self):
+        with (
+            patch.multiple(input_test, HELPER=self.pi.env, command=self.run),
+            patch.object(radios.Radio, "check"),
+            patch.object(radios.Radio, "active", return_value=True) as active,
+            patch.object(radios.Radio, "links", return_value={DS: 1}) as links,
+        ):
+            with self.assertRaises(ValueError):
+                input_test.control(self.pi, "testStart")
+            self.run.assert_not_called()
+            links.return_value = {}
+            input_test.control(self.pi, "testStart")
+            self.run.assert_any_call("systemctl", "stop", self.pi.unit)
+            self.run.assert_called_with(
+                "systemctl", "start", "switch-pad-input@pi.service", timeout=7
+            )
+            active.return_value = False
+            path = input_test.directory("pi")
+            path.mkdir()
+            (path / "ready").touch()
+            self.assertEqual(input_test.eligible(self.pi), DS)
+            with patch.object(router, "start") as start:
+                router.reconcile(self.all)
+                start.assert_not_called()
+                (path / "ready").unlink()
+                router.reconcile(self.all)
+                start.assert_called_once_with(self.pi)
+            active.return_value = True
+            self.run.side_effect = [None, None, sp.CalledProcessError(1, "start"), None]
+            with self.assertRaises(sp.CalledProcessError):
+                input_test.control(self.pi, "testStart")
+            self.run.assert_called_with(
+                "systemctl", "--no-block", "reload", "switch-pad-router.service"
+            )
 
     def test_route_lifecycle(self):
         active = {self.pi.unit}

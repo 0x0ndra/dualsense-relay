@@ -64,12 +64,14 @@ This experimental mode uses one or two dedicated ASUS USB-BT500 adapters (USB ID
 3. Refresh the dashboard and select **BT500 · 1**. Under **Devices**, add the DualSense. Optionally [test the controller without the console](pro2.md#check-a-physical-controller-without-a-console). Then pair your console on that same adapter. Repeat on **BT500 · 2** with a different DualSense and the same console. Pair one at a time. Leave the existing **Raspberry Pi** profile intact. The dashboard tabs select which profile to manage. The console decides player order.
 4. To keep the onboard pairing on a recent DualSense, follow [Sony's multi-device instructions](https://www.playstation.com/en-us/support/hardware/dualsense-controller-support/). Use an unused slot on each controller. From power off, hold its face button and then hold PS for five seconds for pairing. Hold the matching combination for three seconds to switch back later.
 
+**Gameplay → Pi only** switches back to the original built-in Bluetooth bridge even with both adapters plugged in. It enables the Pi profile, keeps USB pairings and settings, and disconnects USB gameplay. The choice survives a reboot. If needed, switch back to the original pairing slot on the DualSense. **Gameplay → Auto** restores USB priority. The separate adapter tabs select which profile to view or edit.
+
 The router listens for BlueZ events. Each USB adapter needs its own controller and console bonds. An unconfigured USB adapter leaves the original bridge alone. When USB is ready, an existing onboard connection can finish. Unplug both adapters or pause both USB profiles to return to the onboard bridge, provided its profile is enabled. Switching radios breaks the affected Bluetooth link and may require switching slots on the DualSense. A profile's mappings, vibration settings, live inputs and metrics stay separate. The router does not start discovery.
 
 To disable USB routing before restoring normal Bluetooth, first stop the router and both instances.
 
 ```sh
-sudo systemctl stop switch-pad-input@usb1.service switch-pad-input@usb2.service
+sudo systemctl stop switch-pad-input@pi.service switch-pad-input@usb1.service switch-pad-input@usb2.service
 sudo systemctl disable --now switch-pad-router.service
 sudo systemctl stop switch-pad@usb1.service switch-pad@usb2.service
 ```

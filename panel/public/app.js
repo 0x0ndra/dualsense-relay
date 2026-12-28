@@ -138,6 +138,8 @@ function devices(s) {
     s.consoleUp,
     s.paused,
     s.active,
+    s.route,
+    s.pro2?.testRunning,
   ]);
   if (rendered === key) return;
   rendered = key;
@@ -266,10 +268,12 @@ function render(s) {
   const selected = s.radios?.[s.slot];
   const backup = s.slot === "pi" && !s.active && selected?.paired && !s.paused &&
     (s.radios.usb1?.active || s.radios.usb2?.active);
+  const standby = s.route === "onboard" && s.slot !== "pi";
   const offline = selected && (!selected.present || selected.blocked);
   const status = selected?.blocked ? t("Bluetooth blocked", "Bluetooth blokováno")
     : offline ? t("Unplugged", "Adaptér odpojen")
     : s.pro2?.testRunning ? t("Controller test", "Test ovladače")
+    : standby && selected?.paired ? t("Backup", "Záloha")
     : backup ? t("Backup", "Záloha") : s.paused
     ? t("Paused", "Pozastaveno")
     : !s.active
@@ -300,8 +304,10 @@ function render(s) {
   relayControls.render(s);
   livePanel.render(s);
   devices(s);
-  document.querySelector('[data-do="power"]').disabled = offline || backup;
-  $("toggle").disabled = offline || backup || !s.pad || !s.console;
+  const locked = offline || backup || standby || !!s.pro2?.testRunning;
+  document.querySelector('[data-do="power"]').disabled = locked;
+  $("toggle").disabled = locked || !s.pad || !s.console;
+  if (standby) text("guide", t("Switch gameplay to Auto to use the BT500.", "Pro hraní přes BT500 zvol režim Automaticky."));
   if (offline || backup)
     text("guide", selected?.blocked
       ? t("Check rfkill for this USB port.", "Zkontroluj rfkill pro tento USB port.")
@@ -332,6 +338,16 @@ function dialog(title, description, buttons = "", busy = false) {
   if (!modal.open) modal.showModal();
 }
 const actions = {
+  onboard: [
+    t("Play on the original Pi Bluetooth?", "Hrát přes původní Bluetooth na Pi?"),
+    t("This enables the original bridge and disconnects USB gameplay. Both BT500 profiles and pairings are kept. Select the original slot on your DualSense.", "Zapne se původní most a odpojí se hraní přes USB. Oba profily BT500 i párování zůstanou uložené. Na DualSense vyber původní slot."),
+    t("Use Pi", "Zapnout Pi"),
+  ],
+  automatic: [
+    t("Enable automatic selection?", "Zapnout automatický výběr?"),
+    t("Paired BT500 adapters take priority when the Pi connection is idle. The Pi stays available as a fallback.", "Jakmile na Pi dohraješ, dostanou přednost připravené BT500. Když nebudou dostupné, převezme hraní Pi."),
+    t("Use Auto", "Zapnout automatiku"),
+  ],
   scan: [
     t("Add a DualSense", "Přidat DualSense"),
     t(
@@ -431,7 +447,7 @@ function confirmAction(action, value) {
     desc += "\n\n" + value;
     pending[access ? "ip" : "mac"] = value;
   }
-  if (!access && (state.padUp || state.consoleUp))
+  if (!access && !["onboard", "automatic"].includes(action) && (state.padUp || state.consoleUp))
     desc += t("\n\nThis interrupts the current connection.", "\n\nAktuální spojení se přeruší.");
   dialog(
     title,
@@ -448,6 +464,12 @@ function job(current) {
       if (current.error)
         dialog(t("Could not finish", "Akci se nepodařilo dokončit"), locale.error(current.error));
       else {
+        if (current.action === "onboard" || current.action === "automatic") {
+          toast(current.action === "onboard"
+            ? t("Pi Bluetooth enabled. Select the original DualSense slot.", "Bluetooth na Pi je zapnuté. Na DualSense vyber původní slot.")
+            : t("Automatic selection enabled.", "Automatický výběr zapnutý."));
+          return;
+        }
         if (current.action === "save") {
           dirty = false;
           fill(state.settings);

@@ -920,3 +920,36 @@ dialog::backdrop {
     font-size: 11px;
   }
 }
+.game-route:not([hidden]),
+.game-route > div {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.game-route {
+  justify-content: space-between;
+  margin-bottom: 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.game-route > div {
+  padding: 3px;
+  border-radius: 12px;
+  background: #08090c;
+  border: 1px solid var(--line);
+}
+.game-route button {
+  min-height: 34px;
+  padding: 5px clamp(6px, 2vw, 14px);
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  border-radius: 9px;
+}
+.game-route button[aria-pressed="true"] {
+  opacity: 1;
+  background: #2a2c31;
+  color: var(--lime);
+  cursor: default;
+}

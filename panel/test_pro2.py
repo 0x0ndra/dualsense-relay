@@ -96,7 +96,7 @@ class Pro2Preview(unittest.TestCase):
         self.assertIsNone(preview.encoder)
 
     def test_profiles_cannot_change_classic(self):
-        with patch.object(radios, "ETC", self.root):
+        with patch.multiple(radios, ETC=self.root, RUN=self.root):
             pi = radios.Radio("pi", "", "hci0")
             usb = radios.Radio("usb1", "", "hci1")
             usb.directory.mkdir()

@@ -16,8 +16,8 @@ import pro2
 from meter import Meter, button_delays
 from padstream import handoff
 from pairing import ConsoleSession, candidates, close_window
-from radios import ETC, INSTALL, KEYS, USB, command, inventory, profiles
-from router import locked
+from radios import ETC, INSTALL, KEYS, USB, command, inventory, onboard_only, profiles
+from router import choose_route, locked
 from web import run
 
 LIMITS = dict(
@@ -158,6 +158,9 @@ class Jobs:
         message = ""
         stopped = False
         try:
+            if action in ("onboard", "automatic"):
+                choose_route(action)
+                return
             if action != "pause":
                 self.radio.check()
             if action == "pause":
@@ -476,6 +479,8 @@ def dispatch(req, jobs, radios):
             for key, r in radios.items()
         }
         result["slot"] = radio.slot
+        if "usb1" in radios:
+            result["route"] = "onboard" if onboard_only() else "automatic"
         if pro2.LIBRARY.is_file():
             layout = pro2.mapping(radio)
             settings = result["settings"]
@@ -490,10 +495,15 @@ def dispatch(req, jobs, radios):
             result["pro2"] = {
                 "mapping": layout,
                 "mode": "preview",
-                "testAvailable": radio.slot in USB and input_test.HELPER.is_file(),
+                "testAvailable": "usb1" in radios and input_test.HELPER.is_file(),
                 "testRunning": result["radios"][radio.slot]["testing"],
             }
         return result
+    if action in ("onboard", "automatic"):
+        if len(req) != 1 or "usb1" not in radios or busy() or jobs.busy():
+            raise ValueError()
+        jobs.start(action, None)
+        return {"ok": True}
     if not jobs.busy() and (busy() or not radio.hci):
         raise ValueError()
     if jobs.busy():
