@@ -67,7 +67,7 @@ static int gain_fd = -1;
 static DsControls *profile_encoder;
 static DsProfileParser profile_parse;
 static DsMap profile_base;
-static char *config_dir, *profile_file;
+static char *config_dir, *profile_file, *color_file;
 
 static const char *metrics_dir(void) {
     const char *dir = g_getenv("RUNTIME_DIRECTORY");
@@ -190,6 +190,33 @@ static void read_gain(const char *path) {
     log_event("source_gain", detail);
 }
 
+/* The panel writes shell,light in hex. Keep the existing peak LED intensity.
+ * Explicit black turns the bar off while "auto" follows the trigger profile. */
+static void read_color(void) {
+    g_autofree char *path = g_build_filename(config_dir, color_file, NULL);
+    g_autofree char *row = NULL;
+    gsize length;
+    if (!g_file_get_contents(path, &row, &length, NULL)) return;
+    if ((length != 11 && length != 13) || row[6] != ',') return;
+    for (int i = 0; i < 6; i++)
+        if (!g_ascii_isxdigit(row[i])) return;
+    bool custom = length == 13;
+    uint8_t light[3] = {0};
+    if (custom) {
+        for (int i = 0; i < 3; i++) {
+            int hi = g_ascii_xdigit_value(row[7 + i*2]);
+            int lo = g_ascii_xdigit_value(row[8 + i*2]);
+            if (hi < 0 || lo < 0) return;
+            light[i] = (uint8_t)(((hi*16 + lo)*80 + 127) / 255);
+        }
+    } else if (memcmp(row + 7, "auto", 4)) return;
+    if (effects.custom_light != custom || memcmp(light, effects.light, 3)) {
+        effects.custom_light = custom;
+        memcpy(effects.light, light, 3);
+        dirty = TRUE;
+    }
+}
+
 static gboolean gain_changed(gint fd, GIOCondition condition, gpointer user) {
     if (condition & (G_IO_ERR | G_IO_HUP | G_IO_NVAL)) {
         gain_watch = 0;
@@ -197,16 +224,18 @@ static gboolean gain_changed(gint fd, GIOCondition condition, gpointer user) {
     }
     _Alignas(struct inotify_event) char buffer[4096];
     ssize_t n = read(fd, buffer, sizeof(buffer));
-    gboolean gain_dirty = FALSE, profile_dirty = FALSE;
+    gboolean gain_dirty = FALSE, profile_dirty = FALSE, color_dirty = FALSE;
     for (ssize_t i = 0; i < n;) {
         const struct inotify_event *e = (const struct inotify_event *)(buffer+i);
         gboolean overflow = (e->mask & IN_Q_OVERFLOW) != 0;
         gain_dirty |= overflow || (e->len && !strcmp(e->name, "bridge.env"));
         profile_dirty |= overflow || (profile_file && e->len && !strcmp(e->name, profile_file));
+        color_dirty |= overflow || (color_file && e->len && !strcmp(e->name, color_file));
         i += sizeof(*e) + e->len;
     }
     if (gain_dirty) read_gain(user);
     if (profile_file && profile_dirty) read_profile();
+    if (color_file && color_dirty) read_color();
     return G_SOURCE_CONTINUE;
 }
 
@@ -438,6 +467,8 @@ static void drop(void) {
         g_unlink(ack);
     }
     g_clear_pointer(&profile_file, g_free);
+    g_clear_pointer(&color_file, g_free);
+    effects.custom_light = false;
     neutral();
     char detail[96];
     snprintf(detail, sizeof(detail), "peer=%s reports=%u invalid=%u", source, reports, invalid_reports);
@@ -593,6 +624,8 @@ gboolean ds_source_take(int index, int client, const char *address, uint8_t leve
     if (!idle_watch) idle_watch = g_timeout_add_seconds(PARTIAL_TIMEOUT_SECONDS, idle_check, NULL);
     if (profile_encoder && config_dir && !profile_file) {
         profile_file = g_strdup_printf("pro2-map-%s.csv", source);
+        color_file = g_strdup_printf("pro2-map-%s.color", source);
+        read_color();
         read_profile();
     }
     channels[index] = client;

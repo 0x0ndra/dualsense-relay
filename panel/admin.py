@@ -194,6 +194,7 @@ class Jobs:
                 if self.radio.slot == "pi":
                     pro2.profile_path(self.radio, arg).unlink(missing_ok=True)
                     pro2.presets_path(self.radio, arg).unlink(missing_ok=True)
+                    pro2.colors_path(self.radio, arg).unlink(missing_ok=True)
                 if self.radio.config()["GAMEPAD_MAC"] == arg:
                     self.radio.update({"GAMEPAD_MAC": ""})
             elif action == "forgetConsole":
@@ -522,6 +523,7 @@ def pro2_status(jobs, result):
             player["mapping"] = layout
             player["tuning"] = tuning
             player["games"] = pro2.presets(radio, mac)
+            player["colors"] = pro2.colors(radio, mac)
             suffix = [] if tuning == pro2.NEUTRAL else tuning
             slot = confirmed.get(mac.encode("ascii") + bytes(layout + suffix))
             player["applied"] = slot is not None
@@ -611,7 +613,7 @@ def dispatch(req, jobs, radios):
         except (BlockingIOError, sp.SubprocessError, RuntimeError) as err:
             raise ValueError() from err
         return {"ok": True}
-    if action in ("pro2Tune", "pro2Calibrate"):
+    if action in ("pro2Tune", "pro2Calibrate", "pro2Color"):
         if (
             not pro2.LIBRARY.is_file()
             or radio.slot != "pi"
@@ -620,6 +622,8 @@ def dispatch(req, jobs, radios):
             or not radio.pad(arg)
         ):
             raise ValueError()
+        if action == "pro2Color":
+            return pro2.set_color(radio, arg, req)
         if action == "pro2Tune":
             return pro2.tune(radio, arg, req)
         handle = radio.links().get(arg)

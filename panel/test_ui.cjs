@@ -81,6 +81,15 @@ async function check(browser, lang, width) {
       return route.fulfill({ json: { input: [0, 0, 16, 0, 8, 128, 0, 8, 128] } });
     if (action === "pro2Calibrate")
       return route.fulfill({ json: { calibration: [131, 127, 128, 128, 128, 126, 128] } });
+    if (action === "pro2Color") {
+      const {field, value, base} = route.request().postDataJSON();
+      assert.equal(mac, "Second");
+      const colors = state.players[1].colors;
+      const index = field === "shell" ? 0 : 1;
+      assert.equal(colors[index], base);
+      colors[index] = value;
+      return route.fulfill({ json: { ok: true, colors } });
+    }
     if (action === "pro2Tune") {
       const pad = state.players.find(p => state.pads[p.index] === mac);
       const req = route.request().postDataJSON();
@@ -298,6 +307,7 @@ async function check(browser, lang, width) {
       pad.applied = true;
       pad.tuning = [128,128,128,128,128,128,128,0,0,0,0];
       pad.games = {};
+      pad.colors = ["ffffff", "auto"];
     }
     state.players[0].mapping[10] = 10;
     state.players[0].buttonDelays = [1000, 2000, 3000, 5500];
@@ -371,6 +381,24 @@ async function check(browser, lang, width) {
     await page.goto("https://relay.invalid/?slot=pi&view=2#settings");
     await page.locator(".pad-surface strong").first().getByText("GL").waitFor();
     const tune = page.locator(".tuning");
+    const color = (field,value) => page.locator(`[data-field="${field}"] button[value="${value}"]`);
+    await color("shell","9457ff").click();
+    await color("light","18ceff").click();
+    await page.waitForFunction(() => state.padProfile.colors[1] === "18ceff");
+    assert.deepEqual(state.players[1].colors, ["9457ff","18ceff"]);
+    assert.deepEqual(state.players[0].colors, ["ffffff","auto"]);
+    await page.locator('[data-player="1"]').click();
+    assert.equal(await color("light","auto").getAttribute("aria-pressed"), "true");
+    await page.locator('[data-player="2"]').click();
+    await page.reload();
+    await page.locator('.colors [value="9457ff"][aria-pressed="true"]').waitFor();
+    assert.equal(await page.locator(".paint.coat").count(), 3);
+    if (process.env.TUNE_SHOTS && [320,390,1280].includes(width)) {
+      const langNow = await page.locator("html").getAttribute("lang");
+      await page.locator(".colors").screenshot({path: path.join(process.env.TUNE_SHOTS,"colors-"+langNow+"-"+width+".png")});
+    }
+    await color("light","auto").click();
+    await page.waitForFunction(() => state.padProfile.colors[1] === "auto");
     const axes = await page.evaluate(() => {
       const swapped = layout.defaults.slice();
       for (let i=21; i<25; i++) [swapped[i], swapped[i+4]] = [swapped[i+4], swapped[i]];

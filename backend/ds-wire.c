@@ -303,6 +303,7 @@ void ds_encode(const DsEffects *fx, uint8_t sequence, bool reset_leds, uint8_t o
         default: d[43] = 0x1f; break;
     }
     if (fx->low_battery) d[44] = 80;
+    else if (fx->custom_light) memcpy(d + 44, fx->light, 3);
     else memcpy(d + 44, colors[fx->profile], 3);
     put32(out + 75, crc32_hid(out, 75));
 }

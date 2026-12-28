@@ -75,6 +75,17 @@ static void effects(void) {
     g_assert_cmphex(out[47], ==, 10);
     const uint8_t crc[] = {0x98,0x96,0x9d,0x36};
     g_assert_cmpmem(out+75, 4, crc, 4);
+    fx.custom_light = true;
+    fx.light[1] = 45;
+    uint8_t colored[79];
+    ds_encode(&fx, 3, false, colored);
+    g_assert_cmpmem(colored, 48, out, 48);
+    g_assert_cmpmem(colored+48, 3, fx.light, 3);
+    fx.low_battery = true;
+    ds_encode(&fx, 3, false, colored);
+    const uint8_t red[] = {80,0,0};
+    g_assert_cmpmem(colored+48, 3, red, 3);
+    fx.low_battery = fx.custom_light = false;
     rumble[4] = 1;
     rumble[10] = 0x40;
     g_assert_true(ds_rumble(rumble, sizeof(rumble), 100, &fx));
@@ -317,6 +328,8 @@ static void pad_profiles(void) {
     g_autofree char *path = g_build_filename(dir, "pro2-map-10:11:12:13:14:15.csv", NULL);
     g_autofree char *env = g_build_filename(dir, "bridge.env", NULL);
     g_autofree char *ack = g_build_filename(dir, "profile", NULL);
+    g_autofree char *color = g_build_filename(dir, "pro2-map-10:11:12:13:14:15.color", NULL);
+    g_assert_true(g_file_set_contents(color, "ffffff,ff0080", -1, NULL));
     g_autofree char *old = g_strdup(g_getenv("RUNTIME_DIRECTORY"));
     g_setenv("RUNTIME_DIRECTORY", dir, TRUE);
     g_assert_true(g_file_set_contents(path, swap, -1, NULL));
@@ -355,6 +368,25 @@ static void pad_profiles(void) {
         }
     }
     g_autofree char *custom = g_strconcat(swap, "\n132,128,128,128,130,128,128,5,10,1,2", NULL);
+    uint8_t frame[79];
+    gint64 now = g_get_monotonic_time();
+    ds_source_update(now);
+    g_assert_cmpint(recv(data[1],frame,79,MSG_DONTWAIT), ==, 79);
+    const uint8_t pink[] = {80,0,40};
+    g_assert_cmpmem(frame+48, 3, pink, 3);
+    const char *updates[] = {"ffffff,zzzzzz", "eeeeee,ff0080", "ffffff,000000", "ffffff,auto"};
+    for (unsigned i = 0; i < G_N_ELEMENTS(updates); i++) {
+        g_assert_true(g_file_set_contents(color, updates[i], -1, NULL));
+        while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
+        ds_source_update(now + (i+1)*30000);
+        int size = recv(data[1], frame, 79, MSG_DONTWAIT);
+        if (i < 2) g_assert_cmpint(size, ==, -1);
+        else {
+            g_assert_cmpint(size, ==, 79);
+            g_assert_cmpint(frame[48]+frame[49]+frame[50] > 0, ==, i == 3);
+        }
+    }
+    g_unlink(color);
     g_assert_true(g_file_set_contents(path, custom, -1, NULL));
     save_gain(dir, "DS_RUMBLE=75\n");
     g_assert_cmpuint(encoder.tuning.center[0], ==, 132);

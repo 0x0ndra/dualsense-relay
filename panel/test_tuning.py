@@ -136,6 +136,21 @@ class Games(unittest.TestCase):
             pro2.profile_path(self.pi, DS).write_text(data)
             self.assertEqual(self.read(), (pro2.DEFAULT, pro2.NEUTRAL))
 
+    def test_colors_are_per_pad_and_independent_of_profiles(self):
+        req = dict(field="light", value="18ceff", base="auto")
+        self.assertTrue(pro2.set_color(self.pi, DS, req)["ok"])
+        self.assertIn("error", pro2.set_color(self.pi, DS, req))
+        shell = dict(field="shell", value="393b43", base="ffffff")
+        self.assertTrue(pro2.set_color(self.pi, DS, shell)["ok"])
+        self.update("apply", tuning=self.custom)
+        self.assertEqual(pro2.colors(self.pi, DS), ["393b43", "18ceff"])
+        self.assertEqual(pro2.colors(self.pi, OTHER), ["ffffff", "auto"])
+        for bad in ("auto", None, 123456, "abcdef,auto", "ff00ff\n", "aa00gg"):
+            with self.assertRaises(ValueError):
+                pro2.set_color(self.pi, DS, {**shell, "value": bad})
+        pro2.colors_path(self.pi, DS).write_text("bad")
+        self.assertEqual(pro2.colors(self.pi, DS), ["ffffff", "auto"])
+
     def test_only_selected_bond_can_supply_measurement(self):
         jobs = admin.Jobs(self.pi)
         jobs.other.target = 9
@@ -162,6 +177,11 @@ class Games(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     admin.dispatch({**req, "mac": mac}, jobs, {})
             self.assertFalse(pro2.profile_path(self.pi, DS).exists())
+            color = dict(action="pro2Color", field="light", value="000000", base="auto")
+            with self.assertRaises(ValueError):
+                admin.dispatch(dict(color, mac=NS), jobs, {})
+            self.assertTrue(admin.dispatch(dict(color, mac=DS), jobs, {})["ok"])
+            self.assertEqual(pro2.colors(self.pi, DS), ["ffffff", "000000"])
             response = admin.dispatch(
                 dict(
                     action="pro2Tune",

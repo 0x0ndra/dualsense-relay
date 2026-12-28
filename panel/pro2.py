@@ -41,6 +41,39 @@ def profile_path(radio, mac):
     return radio.directory / f"pro2-map-{mac}.csv"
 
 
+def colors_path(radio, mac):
+    return profile_path(radio, mac).with_suffix(".color")
+
+
+def colors(radio, mac):
+    path = colors_path(radio, mac)
+    try:
+        row = path.read_text(encoding="ascii")
+        if re.fullmatch("[0-9a-f]{6},(?:auto|[0-9a-f]{6})", row):
+            return row.split(",")
+    except (OSError, UnicodeError):
+        pass
+    return ["ffffff", "auto"]
+
+
+def set_color(radio, mac, req):
+    # Change one channel without overwriting the other from a stale browser.
+    field, value = req.get("field"), req.get("value")
+    if field not in ("shell", "light") or type(value) is not str:
+        raise ValueError()
+    if not re.fullmatch("[0-9a-f]{6}", value) and not (
+        field == "light" and value == "auto"
+    ):
+        raise ValueError()
+    pair = colors(radio, mac)
+    index = int(field == "light")
+    if pair[index] != req.get("base"):
+        return {"error": "Color changed in another tab."}
+    pair[index] = value
+    atomic_write(colors_path(radio, mac), ",".join(pair))
+    return {"ok": True, "colors": pair}
+
+
 # Physical stick centers and signed gyro corrections (+128), followed by
 # output dead zones (0 inherits the global value) and response curves.
 NEUTRAL = [128] * 7 + [0] * 4

@@ -44,11 +44,11 @@ const radioPanel = (() => {
         const button = document.createElement("button");
         button.type = "button";
         button.dataset.player = index + 1;
-        button.innerHTML = icon("gamepad-2") + "<strong>DualSense " + (index + 1) + "</strong><span></span><small></small>";
+        button.innerHTML = icon("gamepad-2") + "<strong>DualSense " + (index + 1) + "<em></em></strong><span></span><small></small>";
         button.onclick = () => {
           const mac = latest.pads[latest.players[index].index];
           if (mac === selectedMac) return;
-          if (layout.pending || layout.editing || padTuning.locked)
+          if (layout.pending || layout.editing || padTuning.locked || padColors.pending)
             return toast(t("Save or discard changes first.", "Nejdřív ulož nebo zruš změny."));
           selectedMac = mac;
           const url = new URL(location.href);
@@ -61,6 +61,8 @@ const radioPanel = (() => {
     }
     s.players.forEach((pad, i) => {
       const button = row.children[i];
+      button.querySelector("em").textContent = padColors.id(s.pads[pad.index]);
+      button.querySelector("i").style.color = pad.colors ? "#" + pad.colors[0] : "";
       button.setAttribute("aria-pressed", String(s.player === i + 1));
       const recent = pad.gaps.slice(-4);
       const total = recent.reduce((a, b) => a + b, 0);

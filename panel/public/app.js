@@ -239,6 +239,7 @@ function render(s) {
   pro2.render(s);
   layout.update(s);
   padTuning.update(s);
+  padColors.update(s);
   if (typeof padPreview !== "undefined") padPreview.update(s);
   $("error").hidden = true;
   $("host").classList.add("on");
@@ -583,10 +584,12 @@ async function poll() {
   try {
     const version = layout.version,
       tuningRevision = padTuning.revision,
+      colorRevision = padColors.revision,
       revision = livePanel.revision;
     let data = await request({ action: "status" });
     if (radioPanel.select(data)) data = await request({ action: "status" });
-    if (!saving && version === layout.version && tuningRevision === padTuning.revision && revision === livePanel.revision) render(data);
+    if (!saving && version === layout.version && tuningRevision === padTuning.revision &&
+        colorRevision === padColors.revision && revision === livePanel.revision) render(data);
   } catch (e) {
     $("host").classList.remove("on");
     $("error").hidden = false;
@@ -650,8 +653,8 @@ document.addEventListener("click", (e) => {
     return dialog(
       t("How to play", "Jak hrát"),
       t(
-        "1. Wake the Switch 2 and press PS on the selected DualSense.\n\n2. Tap the Relay button (mute by default) to cycle profiles. Blue means off, green adds resistance, cyan reacts to rumble and purple adds a click.\n\n3. Hold the Relay button for two seconds to disconnect. Press PS to reconnect. You can close the panel.",
-        "1. Probuď Switch 2 a stiskni PS na vybraném ovladači.\n\n2. Tlačítkem Relay (výchozí je mikrofon) přepínáš profily. Modrá vypne odpor, zelená zapne stálý odpor, tyrkysová reaguje na vibrace a fialová přidá cvaknutí.\n\n3. Podržením Relay na dvě sekundy se odpojíš. Stiskem PS se znovu připojíš. Panel můžeš zavřít.",
+        "1. Wake the Switch 2 and press PS on the selected DualSense.\n\n2. Tap the Relay button (mute by default) to cycle profiles. With automatic lighting, blue means off, green adds resistance, cyan reacts to rumble and purple adds a click.\n\n3. Hold the Relay button for two seconds to disconnect. Press PS to reconnect. You can close the panel.",
+        "1. Probuď Switch 2 a stiskni PS na vybraném ovladači.\n\n2. Tlačítkem Relay (výchozí je mikrofon) přepínáš profily. Při automatickém osvětlení modrá vypne odpor, zelená zapne stálý odpor, tyrkysová reaguje na vibrace a fialová přidá cvaknutí.\n\n3. Podržením Relay na dvě sekundy se odpojíš. Stiskem PS se znovu připojíš. Panel můžeš zavřít.",
       ),
     );
   if (!state || !$("error").hidden)
@@ -703,7 +706,7 @@ $("allow").onsubmit = (e) => {
 document.querySelector(".languages").addEventListener("click", (event) => {
   const button = event.target.closest("button");
   if (!button || button.lang === locale.lang) return;
-  if (saving || livePanel.pending || layout.pending || dirty || layout.editing || padTuning.locked) {
+  if (saving || livePanel.pending || layout.pending || dirty || layout.editing || padTuning.locked || padColors.pending) {
     return toast(
       t("Finish editing before changing language.", "Před změnou jazyka dokonči úpravy."),
     );

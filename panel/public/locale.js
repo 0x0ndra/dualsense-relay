@@ -113,6 +113,7 @@ const locale = (() => {
       "Akce se nepovedla. Zkontroluj připojení a zkus to znovu.",
     "Pairing timed out. Open Change Grip/Order on the console and try again.":
       "Konzole nepotvrdila připojení včas. Otevři Change Grip/Order a opakuj párování.",
+    "Color changed in another tab.": "Barva se mezitím změnila v jiné kartě.",
     "Mapping changed in another tab. Reload the current layout.":
       "Mapu změnilo jiné zařízení. Načti aktuální rozložení.",
     "Scan timed out. Hold Create and PS until the light flashes rapidly and retry.":

@@ -28,6 +28,12 @@ Each pad starts with the existing Switch 2 Pro preview layout. Its first custom 
 
 An active backend confirms each new layout to the panel. When upgrading an already running game, reconnect each DualSense once to load the updated backend. Later edits take effect during play.
 
+## Controller colors
+
+The Bluetooth suffix on each player tab identifies the paired DualSense. To tell which pad is in your hand, move a stick in the live view or select a distinctive light bar color in **Settings → Colors**. Shell color is a visual preference for the dashboard, map and preview. The Pi cannot infer the physical finish.
+
+Both settings follow the pad across reconnects and USB slot changes. Pick white and **Trigger profile** to restore the defaults. The low battery warning takes priority even when the light bar is off. Changing colors leaves player LEDs, rumble, trigger effects and game presets alone. Forgetting the pad clears its preferences.
+
 ## Calibration and game profiles
 
 Select a DualSense and open **Settings → Stick response**. This section applies only to the selected controller in Switch 2 Pro mode.

@@ -62,6 +62,8 @@ typedef struct {
     uint8_t low, high, lights, strength;
     enum DsProfile profile;
     bool low_battery;
+    bool custom_light;
+    uint8_t light[3];
 } DsEffects;
 
 bool ds_decode(const uint8_t *packet, size_t size, DsInput *input);
