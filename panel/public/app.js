@@ -228,6 +228,7 @@ function refreshForm() {
 }
 function render(s) {
   state = s;
+  radioPanel.render(s);
   layout.update(s);
   if (typeof padPreview !== "undefined") padPreview.update(s);
   $("error").hidden = true;
@@ -261,7 +262,13 @@ function render(s) {
           ? t("Press PS", "Stiskni PS")
           : "Bluetooth",
   );
-  const status = s.paused
+  const selected = s.radios?.[s.slot];
+  const backup = s.slot === "pi" && !s.active && selected?.paired && !s.paused &&
+    (s.radios.usb1?.active || s.radios.usb2?.active);
+  const offline = selected && (!selected.present || selected.blocked);
+  const status = selected?.blocked ? t("Bluetooth blocked", "Bluetooth blokováno")
+    : offline ? t("Unplugged", "Adaptér odpojen")
+    : backup ? t("Backup", "Záloha") : s.paused
     ? t("Paused", "Pozastaveno")
     : !s.active
       ? s.pad && s.console
@@ -291,6 +298,17 @@ function render(s) {
   relayControls.render(s);
   livePanel.render(s);
   devices(s);
+  document.querySelector('[data-do="power"]').disabled = offline || backup;
+  $("toggle").disabled = offline || backup || !s.pad || !s.console;
+  if (offline || backup)
+    text("guide", selected?.blocked
+      ? t("Check rfkill for this USB port.", "Zkontroluj rfkill pro tento USB port.")
+      : offline
+      ? t("Reconnect the adapter or select another one.", "Zapoj adaptér nebo vyber jiný.")
+      : t("The Pi takes over when no USB bridge is ready.", "Pi převezme spojení, když není připravený žádný USB most."));
+  if (offline !== undefined) {
+    for (const page of ["overview", "devices", "map", "settings"]) $(page).inert = offline;
+  }
   if (
     !dirty &&
     !livePanel.pending &&
@@ -403,6 +421,7 @@ const actions = {
 let pending;
 function confirmAction(action, value) {
   let [title, desc, submit] = actions[action];
+  if (action === "scan" && radioPanel.pairingTip) desc = radioPanel.pairingTip;
   const access = ["allow", "deny"].includes(action);
   pending = { action };
   if (action === "save") pending.settings = value;
@@ -451,7 +470,7 @@ function job(current) {
   if (current.step === "choose") {
     dialog(
       t("Scanning for DualSense", "Hledám DualSense"),
-      t(
+      radioPanel.pairingTip || t(
         "Hold Create and PS until the light flashes rapidly. Pick your controller below.",
         "Podrž Create a PS, dokud světlo nezačne rychle blikat. Pak vyber svůj ovladač.",
       ),
@@ -497,7 +516,7 @@ async function request(req) {
   const res = await fetch("/api", {
     method: "POST",
     headers: { "X-Relay": "1", "Content-Type": "application/json" },
-    body: JSON.stringify(req),
+    body: JSON.stringify({ ...req, slot: radioPanel.slot }),
     signal: AbortSignal.timeout(10000),
   });
   if (res.status === 403)
@@ -518,7 +537,8 @@ async function poll() {
   try {
     const version = layout.version,
       revision = livePanel.revision;
-    const data = await request({ action: "status" });
+    let data = await request({ action: "status" });
+    if (radioPanel.select(data)) data = await request({ action: "status" });
     if (!saving && version === layout.version && revision === livePanel.revision) render(data);
   } catch (e) {
     $("host").classList.remove("on");

@@ -10,6 +10,8 @@ from unittest.mock import Mock, patch
 
 import admin
 import meter
+import radios
+import router
 import web
 
 DS = "01:02:03:04:05:06"
@@ -23,20 +25,13 @@ class Panel(unittest.TestCase):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
+        self.radio = radios.Radio("pi", "AA:BB:CC:DD:EE:FF", "hci0")
+        self.jobs = admin.Jobs(self.radio)
+        run = Mock(return_value="BD Address: AA:BB:CC:DD:EE:FF")
         for mod, changes in (
-            (
-                admin,
-                dict(
-                    ETC=root,
-                    ENV=root / "config",
-                    PAUSE=root / "pause",
-                    BLUEZ=root,
-                    KEYS=root,
-                    LOCAL="AA:BB:CC:DD:EE:FF",
-                    command=Mock(return_value="BD Address: AA:BB:CC:DD:EE:FF"),
-                    jobs=admin.Jobs(),
-                ),
-            ),
+            (admin, dict(ETC=root, KEYS=root, command=run, sessions={"pi": self.jobs})),
+            (router, dict(ETC=root)),
+            (radios, dict(ETC=root, BLUEZ=root, KEYS=root, command=run)),
             (
                 web,
                 dict(
@@ -50,31 +45,34 @@ class Panel(unittest.TestCase):
             context = patch.multiple(mod, **changes)
             context.start()
             self.addCleanup(context.stop)
-        admin.ENV.write_text(
+        self.radio.env.write_text(
             f"# test\nADAPTER=hci0\nGAMEPAD_MAC={DS}\nSWITCH_MAC={NS}\n"
         )
-        admin.update(SETTINGS)
-        admin.console_key(NS).touch()
-        (root / DS).mkdir()
-        (root / DS / "info").write_text(
+        self.radio.update(SETTINGS)
+        self.radio.console_key(NS).touch()
+        (self.radio.bluez / DS).mkdir(parents=True)
+        (self.radio.bluez / DS / "info").write_text(
             "[DeviceID]\nVendor=1356\nProduct=3302\n[LinkKey]\nKey="
             + "AB" * 16
             + "\nType=4\nPINLength=0\n"
         )
 
+    def dispatch(self, req):
+        return admin.dispatch(req, self.jobs, {"pi": self.radio})
+
     def test_first_boot(self):
-        admin.update({"GAMEPAD_MAC": "", "SWITCH_MAC": ""})
-        with patch.object(admin, "BLUEZ", admin.ETC / "missing"):
-            data = admin.status()
+        self.radio.update({"GAMEPAD_MAC": "", "SWITCH_MAC": ""})
+        with patch.object(radios, "BLUEZ", admin.ETC / "missing"):
+            data = admin.status(self.jobs)
         self.assertEqual(data["pads"], [])
         self.assertEqual(data["consoles"], [])
-        self.assertFalse(admin.ready(admin.config()))
+        self.assertFalse(self.radio.ready())
 
     def test_wrong_adapter(self):
         admin.command.return_value = "BD Address: 01:02:03:04:05:06"
-        admin.jobs.worker("forgetConsole", NS)
-        self.assertTrue(admin.jobs.info["error"])
-        self.assertTrue(admin.console_key(NS).exists())
+        self.jobs.worker("forgetConsole", NS)
+        self.assertTrue(self.jobs.info["error"])
+        self.assertTrue(self.radio.console_key(NS).exists())
 
     def test_scan_radio_lifecycle(self):
         for powered, fail in ((False, False), (True, False), (False, True)):
@@ -94,7 +92,7 @@ class Panel(unittest.TestCase):
                     "start"
                 )
                 bus.close.side_effect = lambda events=events: events.append("close")
-                job = admin.Jobs()
+                job = admin.Jobs(self.radio)
                 job.cancel.set()
                 if fail:
                     radio.StartDiscovery.side_effect = RuntimeError("scan failed")
@@ -124,7 +122,7 @@ class Panel(unittest.TestCase):
                 }
             }
         }
-        job = admin.jobs
+        job = self.jobs
 
         def choose(_):
             self.assertEqual(job.info["found"], [OTHER])
@@ -134,9 +132,9 @@ class Panel(unittest.TestCase):
             self.assertEqual(target, path)
             radio.StopDiscovery.assert_called_once()
             self.assertEqual(radio.Set.call_count, 1)
-            (admin.BLUEZ / OTHER).mkdir()
-            (admin.BLUEZ / OTHER / "info").write_bytes(
-                (admin.BLUEZ / DS / "info").read_bytes()
+            (self.radio.bluez / OTHER).mkdir()
+            (self.radio.bluez / OTHER / "info").write_bytes(
+                (self.radio.bluez / DS / "info").read_bytes()
             )
 
         agent = Mock(pair=pair)
@@ -145,22 +143,22 @@ class Panel(unittest.TestCase):
             patch.object(job.cancel, "wait", side_effect=choose),
         ):
             job.scan()
-        self.assertTrue(admin.pad(DS))
-        self.assertTrue(admin.pad(OTHER))
-        self.assertEqual(admin.config()["GAMEPAD_MAC"], OTHER)
-        self.assertEqual(admin.config()["SWITCH_MAC"], NS)
+        self.assertTrue(self.radio.pad(DS))
+        self.assertTrue(self.radio.pad(OTHER))
+        self.assertEqual(self.radio.config()["GAMEPAD_MAC"], OTHER)
+        self.assertEqual(self.radio.config()["SWITCH_MAC"], NS)
         radio.Set.assert_called_with("org.bluez.Adapter1", "Powered", False, timeout=8)
 
     def test_live_gain(self):
-        before = admin.config()
+        before = self.radio.config()
         for value in (0, 100, 27):
-            reply = admin.dispatch({"action": "rumble", "value": value})
+            reply = self.dispatch({"action": "rumble", "value": value})
             self.assertEqual(reply["value"], value)
-            self.assertEqual(admin.config(), {**before, "DS_RUMBLE": str(value)})
+            self.assertEqual(self.radio.config(), {**before, "DS_RUMBLE": str(value)})
         for bad in (-1, 101, False, "99", 0.1, None):
             with self.assertRaises(ValueError):
-                admin.dispatch({"action": "rumble", "value": bad})
-        self.assertEqual(admin.config()["DS_RUMBLE"], "27")
+                self.dispatch({"action": "rumble", "value": bad})
+        self.assertEqual(self.radio.config()["DS_RUMBLE"], "27")
         admin.command.assert_not_called()
 
     def test_delay_ring(self):
@@ -177,13 +175,13 @@ class Panel(unittest.TestCase):
             self.assertEqual(meter.button_delays(path), expected)
 
     def test_remap(self):
-        admin.update({"DS_PAD_LEFT": 9, "DS_PAD_RIGHT": 11})
-        base = admin.mapping(admin.config())
+        self.radio.update({"DS_PAD_LEFT": 9, "DS_PAD_RIGHT": 11})
+        base = admin.mapping(self.radio.config())
         self.assertEqual(len(base), 29)
         self.assertEqual(base[19:21], [9, 11])
         saved = base.copy()
         saved[0], saved[9], saved[10], saved[19], saved[-1] = 14, 10, 9, 27, 21
-        before = admin.config()
+        before = self.radio.config()
         req = dict(action="remap", base=base, mapping=saved)
         for bad in [
             saved[:-1],
@@ -195,15 +193,15 @@ class Panel(unittest.TestCase):
             ["0\nx=1"] * 29,
         ]:
             with self.assertRaises(ValueError):
-                admin.dispatch({**req, "mapping": bad})
-        self.assertEqual(admin.config(), before)
-        self.assertEqual(admin.dispatch(req)["mapping"], saved)
-        self.assertEqual(admin.mapping(admin.config()), saved)
-        self.assertIn("error", admin.dispatch({**req, "mapping": base}))
-        self.assertEqual(admin.mapping(admin.config()), saved)
-        self.assertEqual(admin.config().pop("DS_MAP"), ",".join(map(str, saved)))
+                self.dispatch({**req, "mapping": bad})
+        self.assertEqual(self.radio.config(), before)
+        self.assertEqual(self.dispatch(req)["mapping"], saved)
+        self.assertEqual(admin.mapping(self.radio.config()), saved)
+        self.assertIn("error", self.dispatch({**req, "mapping": base}))
+        self.assertEqual(admin.mapping(self.radio.config()), saved)
+        self.assertEqual(self.radio.config().pop("DS_MAP"), ",".join(map(str, saved)))
         self.assertEqual(
-            {k: v for k, v in admin.config().items() if k != "DS_MAP"}, before
+            {k: v for k, v in self.radio.config().items() if k != "DS_MAP"}, before
         )
         admin.command.assert_not_called()
 
@@ -214,18 +212,18 @@ class Panel(unittest.TestCase):
         )
         old = "".join(
             line
-            for line in admin.ENV.read_text().splitlines(True)
+            for line in self.radio.env.read_text().splitlines(True)
             if line.partition("=")[0] not in expected
         )
-        admin.ENV.write_text(old)
-        settings = admin.status()["settings"]
+        self.radio.env.write_text(old)
+        settings = admin.status(self.jobs)["settings"]
         self.assertEqual(settings, {**SETTINGS, **expected})
-        self.assertEqual(admin.ENV.read_text(), old)
+        self.assertEqual(self.radio.env.read_text(), old)
         settings.update(DS_PAD_RIGHT=14, DS_TRIGGER_POINT=36, DS_FAST_BUTTONS=0)
-        admin.update(admin.checked_settings(settings))
-        self.assertEqual(admin.status()["settings"], settings)
-        self.assertEqual(admin.config()["GAMEPAD_MAC"], DS)
-        self.assertEqual(admin.config()["SWITCH_MAC"], NS)
+        self.radio.update(admin.checked_settings(settings))
+        self.assertEqual(admin.status(self.jobs)["settings"], settings)
+        self.assertEqual(self.radio.config()["GAMEPAD_MAC"], DS)
+        self.assertEqual(self.radio.config()["SWITCH_MAC"], NS)
 
     def test_controls_limits(self):
         for name, value in [
@@ -261,12 +259,12 @@ class Panel(unittest.TestCase):
             {"EXTRA": 1},
         ):
             with self.assertRaises(ValueError):
-                admin.dispatch({"action": "save", "settings": {**SETTINGS, **changes}})
+                self.dispatch({"action": "save", "settings": {**SETTINGS, **changes}})
         admin.command.assert_not_called()
-        admin.jobs.worker("save", {**SETTINGS, "DS_RUMBLE": 72})
-        self.assertEqual(admin.config()["DS_RUMBLE"], "72")
-        self.assertEqual(admin.ENV.stat().st_mode & 0o777, 0o600)
-        self.assertTrue(admin.ready(admin.config()))
+        self.jobs.worker("save", {**SETTINGS, "DS_RUMBLE": 72})
+        self.assertEqual(self.radio.config()["DS_RUMBLE"], "72")
+        self.assertEqual(self.radio.env.stat().st_mode & 0o777, 0o600)
+        self.assertTrue(self.radio.ready())
 
     def test_only_known_devices(self):
         for action in (
@@ -279,45 +277,45 @@ class Panel(unittest.TestCase):
         ):
             for value in (OTHER, "../config", DS + "\n", None, ["x"]):
                 with self.assertRaises(ValueError):
-                    admin.dispatch({"action": action, "mac": value})
+                    self.dispatch({"action": action, "mac": value})
         admin.command.assert_not_called()
 
     def test_persistent_pause_and_missing_key(self):
-        admin.jobs.worker("pause", None)
-        self.assertFalse(admin.ready(admin.config()))
-        admin.jobs.worker("save", SETTINGS)
-        self.assertTrue(admin.PAUSE.exists())
-        admin.jobs.worker("resume", None)
-        self.assertTrue(admin.ready(admin.config()))
-        admin.console_key(NS).unlink()
-        self.assertFalse(admin.ready(admin.config()))
+        self.jobs.worker("pause", None)
+        self.assertFalse(self.radio.ready())
+        self.jobs.worker("save", SETTINGS)
+        self.assertTrue(self.radio.pause.exists())
+        self.jobs.worker("resume", None)
+        self.assertTrue(self.radio.ready())
+        self.radio.console_key(NS).unlink()
+        self.assertFalse(self.radio.ready())
 
     def test_switch_and_forget_console(self):
-        admin.console_key(OTHER).touch()
-        admin.choose_console(OTHER)
-        self.assertEqual(admin.consoles(admin.config()), [NS, OTHER])
+        self.radio.console_key(OTHER).touch()
+        self.radio.choose_console(OTHER)
+        self.assertEqual(self.radio.consoles(self.radio.config()), [NS, OTHER])
         with patch.object(admin.Jobs, "remove") as remove:
-            admin.jobs.worker("forgetConsole", NS)
+            self.jobs.worker("forgetConsole", NS)
             remove.assert_called_once_with(NS)
-        self.assertEqual(admin.config()["SWITCH_MAC"], OTHER)
-        self.assertTrue(admin.ready(admin.config()))
-        self.assertFalse(admin.console_key(NS).exists())
+        self.assertEqual(self.radio.config()["SWITCH_MAC"], OTHER)
+        self.assertTrue(self.radio.ready())
+        self.assertFalse(self.radio.console_key(NS).exists())
 
     def test_second_pad_and_forget(self):
-        (admin.BLUEZ / OTHER).mkdir()
-        (admin.BLUEZ / OTHER / "info").write_text(
-            (admin.BLUEZ / DS / "info").read_text()
+        (self.radio.bluez / OTHER).mkdir()
+        (self.radio.bluez / OTHER / "info").write_text(
+            (self.radio.bluez / DS / "info").read_text()
         )
-        admin.jobs.worker("select", OTHER)
-        self.assertEqual(admin.config()["GAMEPAD_MAC"], OTHER)
+        self.jobs.worker("select", OTHER)
+        self.assertEqual(self.radio.config()["GAMEPAD_MAC"], OTHER)
         with patch.object(
             admin.Jobs,
             "remove",
-            side_effect=lambda mac: (admin.BLUEZ / mac / "info").unlink(),
+            side_effect=lambda mac: (self.radio.bluez / mac / "info").unlink(),
         ):
-            admin.jobs.worker("forgetPad", OTHER)
-        self.assertFalse(admin.ready(admin.config()))
-        self.assertTrue(admin.pad(DS))
+            self.jobs.worker("forgetPad", OTHER)
+        self.assertFalse(self.radio.ready())
+        self.assertTrue(self.radio.pad(DS))
 
     def test_controller_data(self):
         packet = bytearray(88)
@@ -331,17 +329,17 @@ class Panel(unittest.TestCase):
         self.assertIsNone(meter.battery(packet, 11))
 
     def test_discovery_choice(self):
-        with patch.object(admin.jobs, "busy", return_value=True):
-            admin.jobs.info = dict(step="choose", found=[OTHER])
+        with patch.object(self.jobs, "busy", return_value=True):
+            self.jobs.info = dict(step="choose", found=[OTHER])
             with self.assertRaises(ValueError):
-                admin.dispatch(dict(action="choose", mac=DS))
-            admin.dispatch(dict(action="choose", mac=OTHER))
-            self.assertEqual(admin.jobs.choice, OTHER)
+                self.dispatch(dict(action="choose", mac=DS))
+            self.dispatch(dict(action="choose", mac=OTHER))
+            self.assertEqual(self.jobs.choice, OTHER)
             with self.assertRaises(ValueError):
-                admin.dispatch(dict(action="cancel"))
-            admin.jobs.choice = None
-            admin.dispatch(dict(action="cancel"))
-            self.assertTrue(admin.jobs.cancel.is_set())
+                self.dispatch(dict(action="cancel"))
+            self.jobs.choice = None
+            self.dispatch(dict(action="cancel"))
+            self.assertTrue(self.jobs.cancel.is_set())
 
     def test_console_protocol(self):
         # Feed the exact log events consumed by the pairing dialog via a local pipe.
@@ -358,7 +356,7 @@ class Panel(unittest.TestCase):
                 proc.stdout.fileno()
 
                 def feed():
-                    admin.console_key(OTHER).touch()
+                    self.radio.console_key(OTHER).touch()
                     out.write(
                         (
                             f"[x] pairing_key_saved peer={OTHER} persistent=true\n"
@@ -367,16 +365,16 @@ class Panel(unittest.TestCase):
                         ).encode()
                     )
                     out.flush()
-                    admin.jobs.choice = OTHER
+                    self.jobs.choice = OTHER
                     started.set()
 
                 thread = threading.Timer(0.05, feed)
                 thread.start()
-                admin.jobs.console()
+                self.jobs.console()
                 thread.join()
                 self.assertTrue(started.is_set())
-                self.assertEqual(admin.config()["SWITCH_MAC"], OTHER)
-                self.assertTrue(admin.console_key(NS).exists())
+                self.assertEqual(self.radio.config()["SWITCH_MAC"], OTHER)
+                self.assertTrue(self.radio.console_key(NS).exists())
 
     def test_access(self):
         ip = "100.100.40.2"
@@ -421,7 +419,7 @@ class Panel(unittest.TestCase):
         web.bridge.assert_called_once()
 
     def test_bond_validation(self):
-        path = admin.BLUEZ / DS / "info"
+        path = self.radio.bluez / DS / "info"
         valid = path.read_text()
         for field, invalid in [
             ("Product=3302", "Product=0"),
@@ -436,12 +434,12 @@ class Panel(unittest.TestCase):
         ]:
             with self.subTest(field=field):
                 path.write_text(valid.replace(field, invalid))
-                self.assertFalse(admin.ready(admin.config()))
+                self.assertFalse(self.radio.ready())
         path.write_text(valid.replace("3302", "3570"))
-        self.assertTrue(admin.pad(DS))
+        self.assertTrue(self.radio.pad(DS))
         path.rename(path.with_suffix(".old"))
         path.symlink_to(path.with_suffix(".old"))
-        self.assertFalse(admin.pad(DS))
+        self.assertFalse(self.radio.pad(DS))
 
     def test_discovery_identity(self):
         path = "/org/bluez/hci0/dev_" + DS.replace(":", "_")
@@ -476,25 +474,29 @@ class Panel(unittest.TestCase):
         self.assertIsNone(session.saved)
 
     def test_cancel_console_reaps_keys_and_closes_radio_on_failure(self):
-        staged = admin.console_key(OTHER)
+        staged = self.radio.console_key(OTHER)
         proc = Mock()
         proc.poll.return_value = None
         proc.wait.side_effect = [admin.sp.TimeoutExpired("test", 6), 0]
         proc.terminate.side_effect = staged.touch
-        admin.jobs.cancel.set()
-        admin.command.side_effect = [TimeoutError(), ""]
+        self.jobs.cancel.set()
+        admin.command.side_effect = [
+            "BD Address: " + self.radio.local,
+            TimeoutError(),
+            "",
+        ]
         with (
             patch.object(admin.sp, "Popen", return_value=proc),
             self.assertRaises(TimeoutError),
         ):
-            admin.jobs.console()
+            self.jobs.console()
         proc.kill.assert_called_once()
         self.assertEqual(
-            [call.args[-3:] for call in admin.command.call_args_list],
+            [call.args[-3:] for call in admin.command.call_args_list[1:]],
             [("Pairable", "b", "false"), ("Discoverable", "b", "false")],
         )
         self.assertFalse(staged.exists())
-        self.assertTrue(admin.console_key(NS).exists())
+        self.assertTrue(self.radio.console_key(NS).exists())
 
     def test_reject_ambiguous_headers_and_incomplete_body(self):
         import io
@@ -590,9 +592,9 @@ class Panel(unittest.TestCase):
             patch.object(admin.os, "read", side_effect=lines),
             self.assertRaises(RuntimeError),
         ):
-            admin.jobs.confirm_console(proc, admin.ConsoleSession())
+            self.jobs.confirm_console(proc, admin.ConsoleSession())
         proc.stdin.write.assert_not_called()
-        self.assertEqual(admin.config()["SWITCH_MAC"], NS)
+        self.assertEqual(self.radio.config()["SWITCH_MAC"], NS)
 
     def test_status_and_worker_dispatch(self):
         admin.command.side_effect = [
@@ -601,20 +603,20 @@ class Panel(unittest.TestCase):
             "t dualsense reports=1 trigger=2",
         ]
         with (
-            patch.object(admin.meter, "snapshot", return_value={}) as meter_read,
+            patch.object(self.jobs.meter, "snapshot", return_value={}) as meter_read,
             patch.object(admin, "button_delays", return_value=[]),
         ):
-            reply = admin.dispatch({"action": "status"})
+            reply = self.dispatch({"action": "status"})
         meter_read.assert_called_once_with(9)
         self.assertTrue(reply["padUp"])
         self.assertFalse(reply["consoleUp"])
         self.assertEqual(reply["profile"], 2)
         admin.command.side_effect = None
-        admin.dispatch({"action": "pause"})
-        admin.jobs.thread.join(1)
-        self.assertFalse(admin.jobs.busy())
-        self.assertTrue(admin.PAUSE.exists())
-        self.assertFalse(admin.jobs.info["error"])
+        self.dispatch({"action": "pause"})
+        self.jobs.thread.join(1)
+        self.assertFalse(self.jobs.busy())
+        self.assertTrue(self.radio.pause.exists())
+        self.assertFalse(self.jobs.info["error"])
 
     def test_failed_pairing_removes_only_the_new_device(self):
         path = "/org/bluez/hci0/dev_" + OTHER.replace(":", "_")
@@ -630,7 +632,7 @@ class Panel(unittest.TestCase):
                 }
             }
         }
-        job = admin.jobs
+        job = self.jobs
         with (
             patch.dict("sys.modules", {"dbus": dbus, "pair_agent": Mock()}),
             patch.object(
@@ -644,8 +646,8 @@ class Panel(unittest.TestCase):
         device.RemoveDevice.assert_called_once()
         dbus.ObjectPath.assert_called_once_with(path)
         device.Set.assert_not_called()
-        self.assertEqual(admin.config()["GAMEPAD_MAC"], DS)
-        self.assertTrue(admin.pad(DS))
+        self.assertEqual(self.radio.config()["GAMEPAD_MAC"], DS)
+        self.assertTrue(self.radio.pad(DS))
 
     def test_language_links_only_affect_the_page(self):
         for path, code in [

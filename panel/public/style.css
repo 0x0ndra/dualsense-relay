@@ -870,3 +870,53 @@ dialog::backdrop {
     display: none;
   }
 }
+
+#radios {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: clamp(5px, 1vw, 12px);
+  margin-bottom: 18px;
+}
+#radios[hidden] {
+  display: none;
+}
+#radios button {
+  justify-content: space-between;
+  background: var(--card);
+  border-color: var(--line);
+  padding: 12px 18px;
+  border-radius: 14px;
+}
+#radios button[aria-pressed="true"] {
+  border-color: var(--lime);
+  background: #23291e;
+}
+#radios small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-weight: 600;
+}
+#radios .running {
+  color: var(--lime);
+}
+#radios .running::before {
+  content: "";
+  background: currentColor;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+@media (max-width: 760px) {
+  #radios button {
+    flex-direction: column;
+    padding: 9px 1px;
+    font-size: clamp(11px, 3.2vw, 14px);
+    gap: 2px;
+  }
+  #radios small {
+    font-size: 11px;
+  }
+}

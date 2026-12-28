@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import admin
 import padstream
+import radios
 import web
 
 
@@ -49,7 +50,11 @@ class Preview(unittest.TestCase):
             tempfile.TemporaryDirectory() as d,
             patch.multiple(web, HOST="test.invalid", ADMIN="local", RPC=d + "/admin"),
             patch.object(web, "clients", return_value=set()),
-            patch.object(admin.meter, "inputs", padstream.Inputs()),
+            patch.object(
+                admin,
+                "session",
+                return_value=(admin.Jobs(radios.Radio("pi", "", "hci0")), {}),
+            ) as session,
         ):
             servers = []
             for name, handler in (("admin", admin.Handler), ("web", web.Handler)):
@@ -78,7 +83,7 @@ class Preview(unittest.TestCase):
                 return sock
 
             try:
-                feed = admin.meter.inputs
+                feed = session.return_value[0].meter.inputs
                 with (
                     request("https://test.invalid") as client,
                     client.makefile("rb") as stream,

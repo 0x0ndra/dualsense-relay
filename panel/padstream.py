@@ -34,11 +34,13 @@ def handoff(request, worker, *args):
     return True
 
 
-def relay(client, rpc, allowed):
+def relay(client, rpc, allowed, slot="pi"):
     with socket.socket(socket.AF_UNIX) as upstream:
         upstream.settimeout(2)
         upstream.connect(rpc)
-        upstream.sendall(b'{"action":"inputs"}\n')
+        upstream.sendall(
+            json.dumps({"action": "inputs", "slot": slot}).encode() + b"\n"
+        )
         client.sendall(
             b"HTTP/1.0 200 OK\r\nContent-Type: text/event-stream\r\n"
             b"Cache-Control: private, no-store, no-transform\r\n"

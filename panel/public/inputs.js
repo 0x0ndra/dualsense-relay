@@ -351,7 +351,7 @@ const padPreview = (() => {
       const response = await fetch("/api", {
         method: "POST",
         headers: { "X-Relay": "1", "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "inputs" }),
+        body: JSON.stringify({ action: "inputs", slot: radioPanel.slot }),
         signal: ctrl.signal,
         cache: "no-store",
       });

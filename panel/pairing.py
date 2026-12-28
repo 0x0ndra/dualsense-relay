@@ -34,14 +34,14 @@ def valid_bond(path):
         return False
 
 
-def candidates(objects):
+def candidates(objects, hci="hci0"):
     found = {}
     for path, obj in objects.items():
         props = obj.get("org.bluez.Device1", {})
         mac = str(props.get("Address", ""))
         if (
             re.fullmatch(MAC, mac)
-            and path == "/org/bluez/hci0/dev_" + mac.replace(":", "_")
+            and path == f"/org/bluez/{hci}/dev_" + mac.replace(":", "_")
             and "Paired" in props
             and not props["Paired"]
             and "RSSI" in props
@@ -76,18 +76,19 @@ class ConsoleSession:
             self.initialized = True
 
 
-def close_window(command, unconfirmed):
+def close_window(command, unconfirmed, hci, check):
     """Attempt both radio settings and every deletion even if one fails."""
     with ExitStack() as cleanup:
         for path in unconfirmed:
             cleanup.callback(path.unlink, missing_ok=True)
+        check()
         for prop in ("Discoverable", "Pairable"):
             cleanup.callback(
                 command,
                 "busctl",
                 "set-property",
                 "org.bluez",
-                "/org/bluez/hci0",
+                f"/org/bluez/{hci}",
                 "org.bluez.Adapter1",
                 prop,
                 "b",

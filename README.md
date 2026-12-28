@@ -31,7 +31,7 @@ Use a wireless DualSense on a Nintendo Switch 2 with a Raspberry Pi 5. The Pi ha
 | Question | Current support |
 | --- | --- |
 | What does the console see? | An original Nintendo Switch Pro Controller |
-| Can two people play through Relay at once? | One active controller and one console. You can save and switch between devices. |
+| Can two people play through Relay at once? | One controller on the onboard radio. [Experimental dual USB mode](docs/setup.md#optional-asus-usb-bt500) runs one Classic Pro bridge per BT500. Two-player gameplay still needs verification. |
 | Is the feedback native PS5 haptics? | Rumble intensity and locally generated trigger resistance. No audio haptics or game-authored PS5 effects. |
 | Can it wake a sleeping Switch 2? | Wake the console first. |
 | What has been tested? | A real Pi 5, a standard DualSense and a Switch 2 using the onboard radio. Touchpad zones, adjustable activation and button priority have automated coverage and await in-game testing. The public installer and pairing flow still need independent hardware testing. |

@@ -108,8 +108,7 @@ const locale = (() => {
       "Most se nespustil. Zkus ho znovu zapnout.",
     "Check the supplied values.": "Zkontroluj zadané údaje.",
     "The bridge manager is unavailable.": "Správa Pi teď neodpovídá.",
-    "The hci0 adapter changed. Check Bluetooth before reconnecting.":
-      "Adaptér hci0 se změnil. Před připojením zkontroluj Bluetooth.",
+    "Bluetooth adapter disconnected.": "Bluetooth adaptér byl odpojen.",
     "Operation failed. Check the connection and try again.":
       "Akce se nepovedla. Zkontroluj připojení a zkus to znovu.",
     "Pairing timed out. Open Change Grip/Order on the console and try again.":

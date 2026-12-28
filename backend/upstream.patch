@@ -32,7 +32,7 @@ index 78b84eb..d6089b9 100644
 +              '-Wl,--wrap=getsockopt,--wrap=setsockopt'],
 +  dependencies: [gio, bt]))
 diff --git a/poc/pro-controller.c b/poc/pro-controller.c
-index c2da0d1..0aa5021 100644
+index c2da0d1..0d0b9b4 100644
 --- a/poc/pro-controller.c
 +++ b/poc/pro-controller.c
 @@ -1,6 +1,10 @@
@@ -386,7 +386,20 @@ index c2da0d1..0aa5021 100644
      }
      int result=1,dd=-1;uint8_t old_class[3]={0};gboolean have_class=FALSE;
      GVariant *saved[6]={0};const char *keys[]={"Powered","Alias","Pairable","Discoverable","PairableTimeout","DiscoverableTimeout"};
-@@ -3494,6 +3674,7 @@ int main(int argc,char **argv) {
+@@ -3460,6 +3640,12 @@ int main(int argc,char **argv) {
+     GDBusNodeInfo *node=g_dbus_node_info_new_for_xml(xml,NULL);
+     GVariant *v=property("Address");if(!v) goto cleanup;
+     const char *address=g_variant_get_string(v,NULL);bdaddr_t local;
++    const char *expected=g_getenv("RELAY_ADDRESS");
++    if(expected && g_ascii_strcasecmp(address,expected)) {
++        g_variant_unref(v);
++        log_event("adapter_changed","Refusing to use a different local radio");
++        goto cleanup;
++    }
+     str2ba(address,&local);
+     bacpy(&selected_local_address,&local);
+     have_selected_local_address=TRUE;
+@@ -3494,6 +3680,7 @@ int main(int argc,char **argv) {
  
      uint8_t mac[6];for(int i=0;i<6;i++) mac[i]=local.b[5-i];
      controller_init(&state,controller_type,mac);
@@ -394,7 +407,7 @@ index c2da0d1..0aa5021 100644
      apply_controller_colors();
  
      if(controller_type==CONTROLLER_PRO) {
-@@ -3628,7 +3809,14 @@ int main(int argc,char **argv) {
+@@ -3628,7 +3815,14 @@ int main(int argc,char **argv) {
              reconnect_peer);
          log_event("ready",ready);
  
@@ -410,7 +423,7 @@ index c2da0d1..0aa5021 100644
              goto cleanup;
      } else {
          /*
-@@ -3736,7 +3924,11 @@ int main(int argc,char **argv) {
+@@ -3736,7 +3930,11 @@ int main(int argc,char **argv) {
              pro_control_log(desktop,item->event,item->detail);pending_log_free(item);
          }
      }
@@ -423,7 +436,7 @@ index c2da0d1..0aa5021 100644
      if(dual_classic_joycon_pair() && !reconnect_mode) {
          /* The two independent backends can start in either order. Observe
           * any post-SDP BlueZ device-class reconfiguration on each adapter. */
-@@ -3745,10 +3937,11 @@ int main(int argc,char **argv) {
+@@ -3745,10 +3943,11 @@ int main(int argc,char **argv) {
          pair_cod_guard(NULL);
          pair_cod_guard_source=g_timeout_add(400,pair_cod_guard,NULL);
      }
@@ -437,7 +450,7 @@ index c2da0d1..0aa5021 100644
      g_main_loop_run(loop);g_io_channel_unref(io);g_main_loop_unref(loop);result=0;
  cleanup:
      shutting_down=TRUE;
-@@ -3765,6 +3958,7 @@ cleanup:
+@@ -3765,10 +3964,20 @@ cleanup:
  
      pro_control_free(desktop);desktop=NULL;
      if(err) {log_event("error",err->message);g_error_free(err);}
@@ -445,6 +458,19 @@ index c2da0d1..0aa5021 100644
      reset_link();for(int i=0;i<2;i++) if(listeners[i]>=0) close(listeners[i]);
      if(registered_profile) invoke("/org/bluez","org.bluez.ProfileManager1","UnregisterProfile",g_variant_new("(o)",ROOT "/profile"));
      if(registered_agent) invoke("/org/bluez","org.bluez.AgentManager1","UnregisterAgent",g_variant_new("(o)",ROOT "/agent"));
+     gboolean restored=TRUE;
++    /* A hot-unplug can recycle the hciN path before cleanup runs. */
++    if(saved[0] && g_getenv("RELAY_ADDRESS")) {
++        GVariant *current=property("Address");
++        if(!current || g_ascii_strcasecmp(g_variant_get_string(current,NULL),pairing_local_address)) {
++            for(int i=0;i<6;i++) g_clear_pointer(&saved[i],g_variant_unref);
++            have_class=FALSE;
++        }
++        if(current) g_variant_unref(current);
++    }
+     for(int i=5;i>=1;i--) if(saved[i]) {
+         if(!set_property(keys[i],saved[i])) restored=FALSE;
+         g_variant_unref(saved[i]);
 diff --git a/poc/protocol.c b/poc/protocol.c
 index 63bca0f..da0baa8 100644
 --- a/poc/protocol.c

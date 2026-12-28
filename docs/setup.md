@@ -13,7 +13,7 @@ command -v hcitool
 tailscale serve status
 ```
 
-- Verify that the adapter is up. Radio priority tuning assumes the Pi 5 onboard chipset. USB adapters have not been validated. Check adapter numbering again after any hardware changes.
+- Verify that the adapter is up. Radio priority tuning assumes the Pi 5 onboard chipset. For the optional USB mode, finish onboard setup first.
 - The panel uses [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve). Join the Pi and your admin device to a tailnet with HTTPS enabled. Use a Serve version that accepts a Unix socket target and forwards the original client address and hostname.
 - Reserve HTTPS port 8443 **only if it is free**. If the port already serves something, stop here. Avoid resetting Serve, which would remove unrelated routes.
 - Review [the service permissions](../SECURITY.md). Pairing or starting the bridge changes Bluetooth for the entire Pi.
@@ -55,13 +55,31 @@ In Czech the same actions are **Zařízení → Ovladače → Přidat → Začí
 
 You can now close the panel. **Pause** stops the game process and persists across reboots. The Bluetooth compatibility service stays active while paused. Use the recovery steps below to release the radio.
 
+## Optional ASUS USB-BT500
+
+This experimental mode uses one or two dedicated ASUS USB-BT500 adapters (USB ID `0b05:190e`). Each adapter runs one independent Classic Pro Controller bridge. Dual USB discovery and simultaneous local HID listeners have been tested. Two live controllers in a game on one Switch 2 still need verification. The Switch 2 Pro Controller protocol is outside this mode.
+
+1. Complete onboard pairing, enable startup and verify your original setup. Keep its saved pairings. Build the current version and plug in the BT500 adapters.
+2. Run `sudo ./panel/install-radios.sh "$PWD/build"` from the repository root. This registers up to two adapters by Bluetooth address. Run it again to add a second adapter later. On a Pi with a USB radio blocked, check `sudo rfkill list bluetooth` and unblock only the matching numeric ID with `sudo rfkill unblock ID`. Some systems remember this per USB port.
+3. Refresh the dashboard and select **BT500 · 1**. Under **Devices**, add the DualSense, then pair your console on that same adapter. Repeat on **BT500 · 2** with a different DualSense and the same console. Pair one at a time. Leave the existing **Raspberry Pi** profile intact. The dashboard tabs select which profile to manage. The console decides player order.
+4. To keep the onboard pairing on a recent DualSense, follow [Sony's multi-device instructions](https://www.playstation.com/en-us/support/hardware/dualsense-controller-support/). Use an unused slot on each controller. From power off, hold its face button and then hold PS for five seconds for pairing. Hold the matching combination for three seconds to switch back later.
+
+The router listens for BlueZ events. Each USB adapter needs its own controller and console bonds. An unconfigured USB adapter leaves the original bridge alone. When USB is ready, an existing onboard connection can finish. Unplug both adapters or pause both USB profiles to return to the onboard bridge, provided its profile is enabled. Switching radios breaks the affected Bluetooth link and may require switching slots on the DualSense. A profile's mappings, vibration settings, live inputs and metrics stay separate. The router does not start discovery.
+
+To disable USB routing before restoring normal Bluetooth, first stop the router and both instances.
+
+```sh
+sudo systemctl disable --now switch-pad-router.service
+sudo systemctl stop switch-pad@usb1.service switch-pad@usb2.service
+```
+
 ## Pre-paired headless setup
 
 If this Pi already holds a BlueZ DualSense bond and a matching root-owned Classic Pro pairing from the pinned backend, you can skip the panel and Tailscale. Run `sudo ./deploy/install.sh "$PWD/build"`, then `sudoedit /etc/switch-pad.env`. Set both empty address fields to the corresponding uppercase Bluetooth addresses from your own local pairings. Addresses alone cannot establish a bond. Start with `sudo systemctl enable --now switch-pad.service`. This mode has no panel startup guard. Keep the integrated adapter on hci0.
 
 ## Restore normal Bluetooth
 
-Finish or cancel any pairing first. If you installed the panel, disable the specific route you created and stop both panel sockets and processes. Skip this block for headless installations. Confirm that 8443 still belongs to Relay before removing the route.
+Finish or cancel any pairing first. If you enabled [USB routing](#optional-asus-usb-bt500), stop it as described above. If you installed the panel, disable the specific route you created and stop both panel sockets and processes. Skip this block for headless installations. Confirm that 8443 still belongs to Relay before removing the route.
 
 ```sh
 sudo tailscale serve --https=8443 off

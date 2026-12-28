@@ -128,12 +128,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 req = json.loads(body)
                 if not isinstance(req, dict) or type(req.get("action")) is not str:
                     raise ValueError()
-                if req == {"action": "inputs"}:
+                if req["action"] == "inputs":
+                    slot = req.get("slot", "pi")
+                    if slot not in ("pi", "usb1", "usb2") or req.keys() - {
+                        "action",
+                        "slot",
+                    }:
+                        raise ValueError()
                     if not handoff(
                         self.request,
                         relay,
                         RPC,
                         lambda: peer == ADMIN or peer in clients(),
+                        slot,
                     ):
                         return self.reply(503, {})
                     return

@@ -1,0 +1,296 @@
+"""Simulate hardware changes without reading host state or opening HCI sockets."""
+
+import os
+import subprocess as sp
+import unittest
+from contextlib import ExitStack
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import Mock, patch
+
+import admin
+import radios
+import router
+from pairing import candidates
+from test_panel import DS, NS, OTHER, SETTINGS
+
+PI = ":".join(["A1"] * 6)
+BT1 = ":".join(["B1"] * 6)
+BT2 = ":".join(["B2"] * 6)
+FOUND = {"hci0": PI, "hci1": BT1, "hci2": BT2}
+
+
+class Radios(unittest.TestCase):
+    def setUp(self):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        self.root = root = Path(stack.enter_context(TemporaryDirectory()))
+        stack.enter_context(patch.dict(os.environ, PAD_RADIO=PI))
+        stack.enter_context(
+            patch.multiple(radios, ETC=root, KEYS=root, BLUEZ=root, SYS=root)
+        )
+        self.run = Mock(return_value="")
+        for mod in (admin, router):
+            stack.enter_context(patch.multiple(mod, ETC=root, command=self.run))
+        stack.enter_context(
+            patch.multiple(admin, sessions={}, inventory=Mock(return_value=FOUND))
+        )
+        stack.enter_context(patch.object(radios, "command", self.run))
+        for hci in ("hci1", "hci2", "hci4"):
+            parent = root / hci
+            (parent / "device").mkdir(parents=True)
+            (parent / "idVendor").write_text("0b05\n")
+            (parent / "idProduct").write_text("190e\n")
+        self.pi = radios.profiles(FOUND)["pi"]
+        self.pi.env.touch()
+        self.pi.update(
+            {
+                **SETTINGS,
+                "REPORT_INTERVAL_US": 15000,
+                "GAMEPAD_MAC": DS,
+                "SWITCH_MAC": NS,
+                "SWITCH_PRIORITY": 1,
+            }
+        )
+        self.bond(self.pi, DS)
+        with patch("builtins.print"):
+            radios.enroll(FOUND)
+        self.all = radios.profiles(FOUND)
+        self.first = self.all["usb1"]
+        self.second = self.all["usb2"]
+
+    def bond(self, radio, pad):
+        directory = radio.bluez / pad
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "info").write_text(
+            "[DeviceID]\nVendor=1356\nProduct=3302\n[LinkKey]\nKey="
+            + "AB" * 16
+            + "\nType=4\nPINLength=0\n"
+        )
+        radio.console_key(NS).touch()
+        radio.update({"GAMEPAD_MAC": pad, "SWITCH_MAC": NS})
+
+    def test_blocked_radio_and_legacy_index(self):
+        self.bond(self.first, DS)
+        path = self.root / "hci1" / "rfkill7"
+        path.mkdir()
+        (path / "soft").write_text("1")
+        (path / "hard").write_text("0")
+        self.assertTrue(self.first.blocked())
+        self.assertFalse(self.first.ready())
+        (path / "soft").write_text("0")
+        self.assertTrue(self.first.ready())
+        self.pi.update({"ADAPTER": "hci0"})
+        with patch.object(radios, "inventory", return_value={"hci3": PI}):
+            self.assertEqual(radios.launch("fixed", "pi"), 1)
+
+    def test_inventory(self):
+        dbus = Mock()
+        dbus.Interface.return_value.GetManagedObjects.return_value = {
+            "/org/bluez/hci4": {"org.bluez.Adapter1": {"Address": BT1}},
+            "/org/bluez/hci4/dev_x": {"org.bluez.Device1": {"Address": DS}},
+            "/org/bluez/hci2": {"org.bluez.Adapter1": {"Address": "x"}},
+        }
+        with patch.dict("sys.modules", {"dbus": dbus}):
+            self.assertEqual(radios.inventory(), {"hci4": BT1})
+        dbus.SystemBus.return_value.close.assert_called_once()
+        self.assertFalse(radios.bt500("hci0"))
+
+    def test_stable_slots_and_no_bond_copy(self):
+        initial = self.pi.env.read_bytes()
+        self.assertFalse(self.first.ready())
+        self.assertEqual(self.first.config()["SWITCH_PRIORITY"], "0")
+        self.assertEqual(self.first.config()["GAMEPAD_MAC"], "")
+        self.assertEqual(self.second.config()["SWITCH_MAC"], "")
+        self.assertNotEqual(self.first.metrics, self.second.metrics)
+        self.assertNotEqual(self.first.unit, self.second.unit)
+        self.assertNotEqual(self.first.console_key(NS), self.second.console_key(NS))
+        self.assertEqual(self.first.env.stat().st_mode & 0o777, 0o600)
+        self.bond(self.first, DS)
+        swapped = {"hci3": PI, "hci4": BT1, "hci1": BT2}
+        radios.enroll(swapped)
+        new = radios.profiles(swapped)
+        self.assertEqual(new["pi"].hci, "hci3")
+        self.assertEqual(new["usb2"].hci, "hci1")
+        self.assertEqual(new["usb1"].hci, "hci4")
+        self.assertTrue(new["usb1"].ready())
+        self.assertEqual(self.pi.env.read_bytes(), initial)
+        self.assertFalse(radios.profiles({"hci0": BT1})["usb1"].hci)
+        self.assertIsNone(radios.profiles(dict(FOUND, hci4=BT1))["usb1"].hci)
+        (self.second.directory / "radio").write_text(BT1)
+        with self.assertRaises(ValueError):
+            radios.profiles(FOUND)
+
+    def test_reconnect_arguments_and_listener_guard(self):
+        self.bond(self.first, DS)
+        self.run.return_value = "BD Address: " + BT1
+        with (
+            patch.object(radios, "inventory", return_value=FOUND),
+            patch.object(radios.os, "execve") as launch,
+        ):
+            self.assertEqual(radios.launch("check", "usb2"), 1)
+            self.assertEqual(radios.launch("check", "usb1"), 0)
+            radios.launch("run", "usb1")
+            args = launch.call_args.args[1]
+            self.assertEqual(args[1], "hci1")
+            self.assertEqual(args[args.index("--source-gamepad") + 1], DS)
+            self.assertEqual(args[args.index("--reconnect") + 1], NS)
+            self.assertEqual(launch.call_args.args[2]["RELAY_ADDRESS"], BT1)
+            self.assertEqual(launch.call_args.args[2]["SWITCH_PRIORITY"], "0")
+            with (
+                patch.object(radios.Radio, "metrics", self.root),
+                patch.object(radios.time, "sleep"),
+            ):
+                self.assertEqual(radios.launch("wait", "usb1"), 1)
+                (self.root / "ready").touch()
+                self.assertEqual(radios.launch("wait", "usb1"), 0)
+
+    def test_route_lifecycle(self):
+        active = {self.pi.unit}
+
+        def system(cmd, action, unit, *args, **kwargs):
+            if cmd == "hcitool":
+                return ""
+            if action == "stop":
+                active.discard(unit)
+            if action == "start":
+                active.add(unit)
+            return "active" if unit in active else "inactive"
+
+        self.run.side_effect = system
+        router.reconcile(self.all)
+        self.assertEqual(active, {self.pi.unit})
+        self.bond(self.first, DS)
+        with patch.object(radios.Radio, "links", return_value={DS: 7}):
+            router.reconcile(self.all)
+            self.assertIn(self.pi.unit, active)
+        router.reconcile(self.all)
+        self.assertEqual(active, {self.first.unit})
+        self.bond(self.second, OTHER)
+        router.reconcile(self.all)
+        self.assertEqual(active, {self.first.unit, self.second.unit})
+        router.reconcile(radios.profiles({"hci0": PI, "hci2": BT2}), {"hci1"})
+        self.assertEqual(active, {self.second.unit})
+        router.reconcile(radios.profiles({"hci0": PI}))
+        self.assertEqual(active, {self.pi.unit})
+        self.pi.pause.touch()
+        active.clear()
+        router.reconcile(radios.profiles({"hci0": PI}))
+        self.assertFalse(active)
+        router.reconcile(self.all, {"hci2"})
+        self.assertEqual(active, {self.first.unit, self.second.unit})
+        self.bond(self.second, DS)
+        router.reconcile(self.all)
+        self.assertEqual(active, {self.first.unit})
+
+    def test_failed_listener_preserves_native(self):
+        self.bond(self.first, DS)
+        with (
+            patch.object(
+                router, "start", side_effect=sp.CalledProcessError(1, "start")
+            ) as start,
+            patch.object(router, "stop") as stop,
+            patch.object(radios.Radio, "active", lambda r: r.slot == "pi"),
+        ):
+            router.reconcile(self.all)
+            start.assert_called_once_with(self.first)
+            stop.assert_not_called()
+
+    def test_session_isolation(self):
+        first, inventory = admin.session("usb1")
+        second, _ = admin.session("usb2")
+        self.assertEqual(first.meter.index, 1)
+        self.assertEqual(second.meter.index, 2)
+        admin.dispatch({"action": "rumble", "value": 33}, first, inventory)
+        self.assertEqual(self.first.config()["DS_RUMBLE"], "33")
+        self.assertNotEqual(self.second.config()["DS_RUMBLE"], "33")
+        self.assertIs(admin.session("usb1")[0], first)
+        with self.assertRaises(ValueError):
+            admin.session("../pi")
+        self.bond(self.second, OTHER)
+        self.assertIn(OTHER, self.first.reserved())
+        with (
+            patch.object(first, "busy", return_value=True),
+            self.assertRaises(ValueError),
+        ):
+            admin.dispatch({"action": "scan"}, second, inventory)
+        admin.inventory.return_value = {"hci0": PI}
+        offline, inventory = admin.session("usb1")
+        self.assertIsNot(offline, first)
+        self.assertFalse(
+            admin.dispatch({"action": "status"}, offline, inventory)["radios"]["usb1"][
+                "present"
+            ]
+        )
+        with self.assertRaises(ValueError):
+            admin.dispatch({"action": "resume"}, offline, inventory)
+        with router.locked():
+            second.worker("pause", None)
+        self.assertTrue(second.info["error"])
+        self.assertFalse(self.second.pause.exists())
+
+    def test_scoped_pairing_and_pause(self):
+        path = "/org/bluez/hci2/dev_" + DS.replace(":", "_")
+        devices = {
+            path: {
+                "org.bluez.Device1": {
+                    "Address": DS,
+                    "Paired": False,
+                    "RSSI": -55,
+                    "Name": "Wireless Controller",
+                }
+            }
+        }
+        self.assertEqual(candidates(devices, "hci2"), {DS: path})
+        self.assertEqual(candidates(devices, "hci1"), {})
+        jobs, _ = admin.session("usb2")
+        self.run.return_value = "BD Address: " + BT2
+        jobs.worker("pause", None)
+        self.assertTrue(self.second.pause.exists())
+        self.assertFalse(self.pi.pause.exists())
+        self.run.assert_called_with(
+            "systemctl", "--no-block", "reload", "switch-pad-router.service"
+        )
+        dbus = Mock(Boolean=bool, DBusException=LookupError)
+        dbus.Interface.return_value.Get.return_value = True
+        with patch.dict("sys.modules", {"dbus": dbus}):
+            jobs.cancel.set()
+            jobs.worker("scan", None)
+        self.assertFalse(jobs.info["error"])
+        self.assertEqual(dbus.Interface.return_value.Set.call_count, 2)
+        dbus.SystemBus.return_value.get_object.assert_any_call(
+            "org.bluez", "/org/bluez/hci2"
+        )
+
+    def test_watch_signals(self):
+        bus = Mock()
+        glib = Mock()
+        receivers = {}
+
+        def register(callback, name, *args, **kw):
+            receivers[name] = callback
+
+        bus.add_signal_receiver.side_effect = register
+        glib.timeout_add.side_effect = lambda delay, cb: cb()
+        with (
+            patch.dict(
+                "sys.modules",
+                {
+                    "dbus": Mock(SystemBus=lambda: bus),
+                    "dbus.mainloop.glib": Mock(),
+                    "gi.repository": Mock(GLib=glib),
+                },
+            ),
+            patch.object(router, "inventory", return_value=FOUND),
+            patch.object(router, "reconcile") as route,
+        ):
+            router.watch()
+            route.assert_called_once()
+            receivers["InterfacesRemoved"]("/org/bluez/hci1", ["org.bluez.Adapter1"])
+            receivers["InterfacesAdded"]("/org/bluez/hci2", {"org.bluez.Adapter1": {}})
+            receivers["PropertiesChanged"](
+                "org.bluez.Device1", {"Connected": False}, []
+            )
+            receivers["PropertiesChanged"]("org.bluez.Device1", {"RSSI": 1}, [])
+            glib.unix_signal_add.call_args.args[-1]()
+            self.assertEqual(route.call_count, 5)

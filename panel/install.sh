@@ -5,7 +5,12 @@ cd "$(dirname "$0")"
 host=${1:?Tailscale DNS name including port}
 admin=${2:?trusted admin Tailscale IPv4}
 [[ $host =~ ^[a-z0-9.-]+\.ts\.net:8443$ && $admin =~ ^100\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
-radio=$(hciconfig hci0 | awk '/BD Address/ {print $3}')
+if [[ -f /etc/switch-pad/panel.env ]]; then
+    radio=$(sed -n 's/^PAD_RADIO=//p' /etc/switch-pad/panel.env)
+else
+    [[ ! -e /sys/class/bluetooth/hci0/device/../idVendor ]] || { echo "Install the onboard radio first"; exit 1; }
+    radio=$(hciconfig hci0 | awk '/BD Address/ {print $3}')
+fi
 [[ $radio =~ ^([A-F0-9]{2}:){5}[A-F0-9]{2}$ ]]
 python3 - "$admin" <<'PYTHON'
 import dbus, gi, ipaddress, sys
@@ -15,7 +20,7 @@ PYTHON
 id -u switch-pad-web &>/dev/null || useradd --system --no-create-home --shell /usr/sbin/nologin switch-pad-web
 dir=/opt/switch-pad-panel
 install -d "$dir/public" /etc/systemd/system/switch-pad.service.d
-install -m 644 admin.py pairing.py meter.py padstream.py web.py pair_agent.py "$dir/"
+install -m 644 admin.py radios.py router.py pairing.py meter.py padstream.py web.py pair_agent.py "$dir/"
 install -m 644 public/* "$dir/public/"
 install -d -m 700 /etc/switch-pad /var/lib/pcble2gamepad
 umask 077

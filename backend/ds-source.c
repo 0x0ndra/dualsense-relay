@@ -62,8 +62,14 @@ static DsTimeline *timeline;
 static guint gain_watch;
 static int gain_fd = -1;
 
+static const char *metrics_dir(void) {
+    const char *dir = g_getenv("RUNTIME_DIRECTORY");
+    return dir ? dir : "/run/switch-pad-metrics";
+}
+
 static void start_timeline(void) {
-    int fd = open("/run/switch-pad-metrics/buttons", O_RDWR | O_CREAT | O_EXCL |
+    g_autofree char *path = g_build_filename(metrics_dir(), "buttons", NULL);
+    int fd = open(path, O_RDWR | O_CREAT | O_EXCL |
                   O_CLOEXEC | O_NOFOLLOW, 0600);
     if (fd < 0) return;
     if (ftruncate(fd, sizeof(*timeline)) == 0) {
@@ -510,7 +516,10 @@ gboolean ds_source_listen(const bdaddr_t *local, int mgmt_index) {
     if (!ds_source_enabled()) return TRUE;
     adapter_index = mgmt_index;
     start_timeline();
-    if (!ds_source_watch_gain("/etc/switch-pad") && !access("/etc/switch-pad", F_OK))
+    const char *slot = g_getenv("RELAY_SLOT");
+    gboolean usb = !g_strcmp0(slot, "usb1") || !g_strcmp0(slot, "usb2");
+    g_autofree char *directory = g_build_filename("/etc/switch-pad", usb ? slot : NULL, NULL);
+    if (!ds_source_watch_gain(directory) && !access(directory, F_OK))
         log_event("source_gain_error", "Live gain updates unavailable");
     for (int i = 0; i < 2; i++) {
         struct sockaddr_l2 address = {.l2_family = AF_BLUETOOTH, .l2_psm = htobs(i ? 19 : 17)};
@@ -529,7 +538,14 @@ gboolean ds_source_listen(const bdaddr_t *local, int mgmt_index) {
         }
         g_unix_fd_add(listeners[i], G_IO_IN, accept_source, GINT_TO_POINTER(i));
     }
-    if (!set_connectable(mgmt_index)) log_event("source_connectable_error", strerror(errno));
+    if (!set_connectable(mgmt_index)) {
+        log_event("source_connectable_error", strerror(errno));
+        if (usb) return FALSE;
+    }
+    if (usb) {
+        g_autofree char *ready = g_build_filename(metrics_dir(), "ready", NULL);
+        if (!g_file_set_contents(ready, "1", 1, NULL)) return FALSE;
+    }
     log_event("source_listening", source);
     return TRUE;
 }

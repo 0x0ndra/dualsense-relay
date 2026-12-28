@@ -15,6 +15,12 @@ async function check(browser, lang, width) {
   page.on("pageerror", (e) => errors.push(e.message));
   page.setDefaultTimeout(5000);
   const state = {
+    slot: "pi",
+    radios: {
+      pi: { present: true, active: true, paired: true },
+      usb1: { present: true, active: false, paired: false },
+      usb2: { present: true, active: false, paired: false },
+    },
     active: true,
     paused: false,
     padUp: false,
@@ -58,7 +64,8 @@ async function check(browser, lang, width) {
           url.pathname === "/" ? "index.html" : path.basename(url.pathname),
         ),
       });
-    const { action, mac } = route.request().postDataJSON();
+    const { action, mac, slot } = route.request().postDataJSON();
+    state.slot = slot;
     if (action === "status") return route.fulfill({ json: state });
     actions.push([action, mac]);
     if (action === "scan") state.job = { action, step: "choose", found: ["Other pad"] };
@@ -136,6 +143,13 @@ async function check(browser, lang, width) {
     await page.goto("https://relay.invalid/#nastaveni");
     await page.locator("#settings").waitFor();
     assert.equal(await page.locator("html").getAttribute("lang"), next);
+    await page.locator('[data-slot="usb2"]').click();
+    await page.waitForURL("**/?slot=usb2#devices");
+    await page.locator('[data-slot="usb2"][aria-pressed=true]').waitFor();
+    assert.equal(state.slot, "usb2");
+    await click("scan");
+    assert.match(await page.locator("#modal").innerText(), /BT500/);
+    await click("close");
     assert.deepEqual(errors, []);
     console.log("OK", lang, width);
   } catch (e) {

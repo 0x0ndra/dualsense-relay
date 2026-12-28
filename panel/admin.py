@@ -1,4 +1,4 @@
-"""Narrow local administration interface for the dedicated hci0 bridge."""
+"""Narrow local administration interface for dedicated Bluetooth bridges."""
 
 import json
 import os
@@ -7,25 +7,17 @@ import select
 import socketserver
 import subprocess as sp
 import sys
-import tempfile
 import threading
 import time
 from contextlib import suppress
-from pathlib import Path
 
 from meter import Meter, button_delays
 from padstream import handoff
-from pairing import MAC, ConsoleSession, candidates, close_window, valid_bond
+from pairing import ConsoleSession, candidates, close_window
+from radios import ETC, INSTALL, KEYS, USB, command, inventory, profiles
+from router import locked
 from web import run
 
-ETC = Path("/etc/switch-pad")
-ENV = ETC / "bridge.env"
-PAUSE = ETC / "paused"
-INSTALL = "/opt/switch-pad/"
-UNIT = "switch-pad.service"
-LOCAL = os.environ.get("PAD_RADIO", "")
-BLUEZ = Path("/var/lib/bluetooth") / LOCAL
-KEYS = Path("/var/lib/pcble2gamepad/pairings/0")
 LIMITS = dict(
     DS_TRIGGER_MODE=(0, 3),
     DS_TRIGGER_FORCE=(0, 8),
@@ -45,40 +37,6 @@ EXTRA_DEFAULTS = dict(
     DS_PAD_LEFT=1, DS_PAD_RIGHT=2, DS_TRIGGER_POINT=0, DS_FAST_BUTTONS=1
 )
 PROFILES = ["off", "resistance", "reactive", "click"]
-meter = Meter()
-
-
-def command(*args, check=True, timeout=6):
-    return sp.run(
-        args,
-        timeout=timeout,
-        check=check,
-        stdout=sp.PIPE,
-        stderr=sp.DEVNULL,
-        text=True,
-        errors="replace",
-    ).stdout
-
-
-def config():
-    return dict(
-        line.split("=", 1)
-        for line in ENV.read_text().splitlines()
-        if line and not line.startswith("#") and "=" in line
-    )
-
-
-def update(values):
-    lines = ENV.read_text().splitlines()
-    result = [line for line in lines if line.partition("=")[0] not in values]
-    result.extend(f"{k}={v}" for k, v in values.items())
-    with tempfile.NamedTemporaryFile(dir=ETC, delete=False, mode="w") as tmp:
-        tmp.write("\n".join(result) + "\n")
-        tmp.flush()
-        os.fsync(tmp.fileno())
-    os.replace(tmp.name, ENV)
-
-
 # ds-wire.c uses a fixed numeric vocabulary. Never accept names, paths,
 # shell syntax or partial edits from a client.
 DEFAULT_MAP = [*range(14), 19, 15, 16, 17, 18, 1, 2, *range(20, 28)]
@@ -115,58 +73,11 @@ def checked_settings(values):
     return values
 
 
-def pad(mac):
-    return bool(re.fullmatch(MAC, mac)) and valid_bond(BLUEZ / mac / "info")
-
-
-def console_key(mac):
-    if not re.fullmatch(MAC, mac):
-        raise ValueError()
-    return KEYS / (LOCAL.replace(":", "_") + "__" + mac.replace(":", "_") + ".ini")
-
-
-def consoles(cfg):
-    known = {cfg["SWITCH_MAC"], *cfg.get("SAVED_SWITCHES", "").split(",")}
-    return sorted(mac for mac in known if mac and console_key(mac).is_file())
-
-
-def choose_console(mac, forget=None):
-    others = set(consoles(config())) - {mac, forget}
-    update({"SWITCH_MAC": mac, "SAVED_SWITCHES": ",".join(sorted(others))})
-
-
-def ready(cfg):
-    return (
-        cfg.get("ADAPTER") == "hci0"
-        and not PAUSE.exists()
-        and pad(cfg["GAMEPAD_MAC"])
-        and bool(cfg["SWITCH_MAC"])
-        and console_key(cfg["SWITCH_MAC"]).is_file()
-    )
-
-
-def check_radio():
-    # USB discovery can change adapter numbering between boots.
-    adapter = command("hciconfig", "hci0")
-    if not re.search(r"BD Address: " + re.escape(LOCAL) + r"\b", adapter):
-        raise RuntimeError(
-            "The hci0 adapter changed. Check Bluetooth before reconnecting."
-        )
-
-
-def links():
-    output = command("hcitool", "-i", "hci0", "con", check=False)
-    return {
-        mac: int(handle)
-        for mac, handle in re.findall(r"ACL (" + MAC + r") handle (\d+)", output)
-    }
-
-
-def performance():
+def performance(radio):
     logs = command(
         "journalctl",
         "-u",
-        UNIT,
+        radio.unit,
         "-b",
         "-n",
         "25",
@@ -212,7 +123,9 @@ def parse_stats(logs):
 
 
 class Jobs:
-    def __init__(self):
+    def __init__(self, radio):
+        self.radio = radio
+        self.meter = Meter(int(radio.hci[3:]) if radio.hci else 0)
         self.info = {}
         self.thread = None
         self.cancel = threading.Event()
@@ -229,14 +142,25 @@ class Jobs:
         self.thread.start()
 
     def worker(self, action, arg):
+        try:
+            with locked():
+                self.execute(action, arg)
+        except BlockingIOError:
+            self.info = dict(
+                action=action,
+                step="done",
+                error="Invalid selection or another operation is running.",
+            )
+
+    def execute(self, action, arg):
         message = ""
         stopped = False
         try:
             if action != "pause":
-                check_radio()
+                self.radio.check()
             if action == "pause":
-                PAUSE.touch()
-            command("systemctl", "stop", UNIT, timeout=20)
+                self.radio.pause.touch()
+            command("systemctl", "stop", self.radio.unit, timeout=20)
             stopped = True
             if action in ("scan", "console"):
                 command("systemctl", "start", "switch-pad-bluez.service", timeout=20)
@@ -245,24 +169,24 @@ class Jobs:
                 else:
                     self.console()
             elif action == "resume":
-                PAUSE.unlink(missing_ok=True)
+                self.radio.pause.unlink(missing_ok=True)
             elif action == "select":
-                update({"GAMEPAD_MAC": arg})
+                self.radio.update({"GAMEPAD_MAC": arg})
             elif action == "selectConsole":
-                choose_console(arg)
+                self.radio.choose_console(arg)
             elif action == "forgetPad":
                 self.remove(arg)
-                if pad(arg):
+                if self.radio.pad(arg):
                     raise RuntimeError("The Pi could not remove this controller.")
-                if config()["GAMEPAD_MAC"] == arg:
-                    update({"GAMEPAD_MAC": ""})
+                if self.radio.config()["GAMEPAD_MAC"] == arg:
+                    self.radio.update({"GAMEPAD_MAC": ""})
             elif action == "forgetConsole":
                 self.remove(arg)
-                console_key(arg).unlink()
-                current = config()["SWITCH_MAC"]
-                choose_console("" if current == arg else current, forget=arg)
+                self.radio.console_key(arg).unlink()
+                current = self.radio.config()["SWITCH_MAC"]
+                self.radio.choose_console("" if current == arg else current, forget=arg)
             elif action == "save":
-                update(arg)
+                self.radio.update(arg)
         except RuntimeError as err:
             message = str(err)
         except Exception as err:
@@ -271,21 +195,32 @@ class Jobs:
         finally:
             self.info = dict(action=action, step="finish")
             try:
-                if stopped and ready(config()):
-                    command("systemctl", "start", UNIT, timeout=20)
+                if stopped:
+                    if (ETC / "usb1/radio").exists():
+                        command(
+                            "systemctl",
+                            "--no-block",
+                            "reload",
+                            "switch-pad-router.service",
+                        )
+                    elif self.radio.ready():
+                        command("systemctl", "start", self.radio.unit, timeout=20)
             except (OSError, ValueError, KeyError, sp.SubprocessError):
                 message = "The bridge failed to start. Try enabling it again."
             self.info = dict(action=action, step="done", error=message)
 
-    @staticmethod
-    def remove(mac):
+    def remove(self, mac):
         import dbus
 
+        self.radio.check()
+
         bus = dbus.SystemBus(private=True)
-        adapter = bus.get_object("org.bluez", "/org/bluez/hci0")
+        adapter = bus.get_object("org.bluez", f"/org/bluez/{self.radio.hci}")
         try:
             adapter.RemoveDevice(
-                dbus.ObjectPath("/org/bluez/hci0/dev_" + mac.replace(":", "_")),
+                dbus.ObjectPath(
+                    f"/org/bluez/{self.radio.hci}/dev_" + mac.replace(":", "_")
+                ),
                 dbus_interface="org.bluez.Adapter1",
                 timeout=8,
             )
@@ -301,12 +236,18 @@ class Jobs:
         bus = dbus.SystemBus(private=True)
         restore_off = False
         try:
-            radio = bus.get_object("org.bluez", "/org/bluez/hci0")
+            radio = bus.get_object("org.bluez", f"/org/bluez/{self.radio.hci}")
             adapter = dbus.Interface(radio, "org.bluez.Adapter1")
             props_api = dbus.Interface(radio, "org.freedesktop.DBus.Properties")
             objects = dbus.Interface(
                 bus.get_object("org.bluez", "/"), "org.freedesktop.DBus.ObjectManager"
             )
+            if self.radio.slot in USB:
+                for key in ("Discoverable", "Pairable"):
+                    if props_api.Get("org.bluez.Adapter1", key):
+                        props_api.Set(
+                            "org.bluez.Adapter1", key, dbus.Boolean(False), timeout=8
+                        )
             # Stopping the bridge can restore a powered-off radio. Even
             # SetDiscoveryFilter requires power on BlueZ 5.66.
             if not props_api.Get("org.bluez.Adapter1", "Powered"):
@@ -319,14 +260,17 @@ class Jobs:
             )
             adapter.StartDiscovery()
             end = time.monotonic() + 60
+            reserved = self.radio.reserved()
             found = {}
             while time.monotonic() < end and not self.cancel.is_set():
                 if self.choice:
                     break
-                nearby = candidates(objects.GetManagedObjects())
+                nearby = candidates(objects.GetManagedObjects(), self.radio.hci)
                 if self.choice:
                     break
-                found = nearby
+                found = {
+                    mac: path for mac, path in nearby.items() if mac not in reserved
+                }
                 self.info = dict(action="scan", step="choose", found=sorted(found))
                 self.cancel.wait(0.6)
             if self.cancel.is_set():
@@ -342,12 +286,13 @@ class Jobs:
             try:
                 from pair_agent import pair
 
+                self.radio.check()
                 pair(found[mac])
                 for _ in range(20):
-                    if pad(mac):
+                    if self.radio.pad(mac):
                         break
                     time.sleep(0.2)
-                if not pad(mac):
+                if not self.radio.pad(mac):
                     raise RuntimeError("The device did not identify as a DualSense.")
                 device.Set(
                     "org.bluez.Device1",
@@ -355,7 +300,7 @@ class Jobs:
                     dbus.Boolean(True),
                     dbus_interface="org.freedesktop.DBus.Properties",
                 )
-                update({"GAMEPAD_MAC": mac})
+                self.radio.update({"GAMEPAD_MAC": mac})
             except Exception:
                 self.remove(mac)
                 raise
@@ -367,6 +312,7 @@ class Jobs:
         finally:
             try:
                 if restore_off:
+                    self.radio.check()
                     props_api.Set(
                         "org.bluez.Adapter1", "Powered", dbus.Boolean(False), timeout=8
                     )
@@ -375,14 +321,14 @@ class Jobs:
 
     def console(self):
         self.info = dict(action="console", step="wait")
-        prefix = LOCAL.replace(":", "_") + "__"
+        prefix = self.radio.local.replace(":", "_") + "__"
         before = set(KEYS.glob(prefix + "*.ini"))
         accepted = None
         session = ConsoleSession()
         proc = sp.Popen(
             [
-                INSTALL + "pcble2gamepad-pro-poc",
-                "hci0",
+                self.radio.binary,
+                self.radio.hci,
                 INSTALL + "pro-controller.xml",
                 "--type",
                 "pro",
@@ -391,6 +337,7 @@ class Jobs:
             stdout=sp.PIPE,
             stderr=sp.STDOUT,
             bufsize=0,
+            env={**os.environ, "RELAY_ADDRESS": self.radio.local},
         )
         try:
             accepted = self.confirm_console(proc, session)
@@ -406,8 +353,8 @@ class Jobs:
             finally:
                 pending_keys = set(KEYS.glob(prefix + "*.ini")) - before
                 if accepted:
-                    pending_keys.discard(console_key(accepted))
-                close_window(command, pending_keys)
+                    pending_keys.discard(self.radio.console_key(accepted))
+                close_window(command, pending_keys, self.radio.hci, self.radio.check)
 
     def confirm_console(self, proc, session):
         end = time.monotonic() + 90
@@ -431,16 +378,20 @@ class Jobs:
             if not session.initialized or not peer:
                 continue
             if not confirming:
-                if not console_key(peer).is_file() or (
-                    session.saved != peer and peer not in consoles(config())
+                if not self.radio.console_key(peer).is_file() or (
+                    session.saved != peer
+                    and peer not in self.radio.consoles(self.radio.config())
                 ):
                     continue
                 confirming = peer
                 self.info = dict(action="console", step="confirm", peer=peer)
             if self.choice == confirming and not self.cancel.is_set():
-                if proc.poll() is not None or not console_key(peer).is_file():
+                if (
+                    proc.poll() is not None
+                    or not self.radio.console_key(peer).is_file()
+                ):
                     break
-                choose_console(peer)
+                self.radio.choose_console(peer)
                 with suppress(BrokenPipeError):
                     proc.stdin.write(b"buttons 08 00 00\n")
                     time.sleep(0.6)
@@ -452,27 +403,45 @@ class Jobs:
         return None
 
 
-jobs = Jobs()
+sessions = {}
 
 
-def status():
-    cfg = config()
+def busy():
+    return any(job.busy() for job in sessions.values())
+
+
+def session(slot):
+    if slot not in ("pi", *USB):
+        raise ValueError()
+    radios = profiles(inventory())
+    radio = radios[slot]
+    jobs = sessions.get(slot)
+    if not jobs or (not jobs.busy() and jobs.radio != radio):
+        if jobs:
+            jobs.meter.snapshot(None)
+        jobs = sessions[slot] = Jobs(radio)
+    return jobs, radios
+
+
+def status(jobs):
+    radio = jobs.radio
+    cfg = radio.config()
     ds, ns = cfg["GAMEPAD_MAC"], cfg["SWITCH_MAC"]
-    devices = sorted(p.name for p in BLUEZ.glob("*") if pad(p.name))
-    connected = links()
-    active = command("systemctl", "is-active", UNIT, check=False).strip() == "active"
-    profile, wait = performance() if ds in connected and active else (None, None)
-    data = meter.snapshot(connected.get(ds) if active else None)
-    data["buttonDelays"] = button_delays() if active else None
+    devices = sorted(p.name for p in radio.bluez.glob("*") if radio.pad(p.name))
+    connected = radio.links()
+    active = bool(radio.hci and radio.active())
+    profile, wait = performance(radio) if ds in connected and active else (None, None)
+    data = jobs.meter.snapshot(connected.get(ds) if active else None)
+    data["buttonDelays"] = button_delays(radio.metrics / "buttons") if active else None
     return dict(
         pads=devices,
-        consoles=consoles(cfg),
+        consoles=radio.consoles(cfg),
         pad=ds if ds in devices else "",
-        console=ns if ns and console_key(ns).is_file() else "",
+        console=ns if ns and radio.console_key(ns).is_file() else "",
         padUp=ds in connected,
         consoleUp=ns in connected,
         active=active,
-        paused=PAUSE.exists(),
+        paused=radio.pause.exists(),
         job=jobs.info,
         mapping=mapping(cfg),
         settings={k: int(cfg.get(k, EXTRA_DEFAULTS.get(k))) for k in LIMITS},
@@ -482,11 +451,28 @@ def status():
     )
 
 
-def dispatch(req):
+def dispatch(req, jobs, radios):
+    radio = jobs.radio
     action = req["action"]
     arg = req.get("mac")
     if action == "status":
-        return status()
+        result = status(jobs)
+        result["radios"] = {
+            key: {
+                "present": bool(r.hci),
+                "active": result["active"]
+                if key == radio.slot
+                else bool(r.hci and r.active()),
+                "paired": bool(r.ready()),
+                "paused": r.pause.exists(),
+                "blocked": r.blocked(),
+            }
+            for key, r in radios.items()
+        }
+        result["slot"] = radio.slot
+        return result
+    if not jobs.busy() and (busy() or not radio.hci):
+        raise ValueError()
     if jobs.busy():
         info = jobs.info
         if (
@@ -511,26 +497,30 @@ def dispatch(req):
         return {"ok": True}
     if action == "remap":
         layout = checked_map(req.get("mapping"))
-        current = mapping(config())
+        current = mapping(radio.config())
         if checked_map(req.get("base")) != current:
             return {
                 "error": "Mapping changed in another tab. Reload the current layout."
             }
         if layout != current:
-            update({"DS_MAP": ",".join(map(str, layout))})
+            radio.update({"DS_MAP": ",".join(map(str, layout))})
         return {"mapping": layout}
     if action == "rumble":
         value = req.get("value")
         if type(value) is not int or not 0 <= value <= 100:
             raise ValueError()
-        if config().get("DS_RUMBLE") != str(value):
-            update({"DS_RUMBLE": value})
+        if radio.config().get("DS_RUMBLE") != str(value):
+            radio.update({"DS_RUMBLE": value})
         return {"value": value}
     if action in ("select", "forgetPad"):
-        if type(arg) is not str or not pad(arg):
+        if (
+            type(arg) is not str
+            or not radio.pad(arg)
+            or (action == "select" and arg in radio.reserved())
+        ):
             raise ValueError()
     elif action in ("forgetConsole", "selectConsole"):
-        if type(arg) is not str or arg not in consoles(config()):
+        if type(arg) is not str or arg not in radio.consoles(radio.config()):
             raise ValueError()
     elif action == "save":
         arg = checked_settings(req["settings"])
@@ -550,10 +540,11 @@ class Handler(socketserver.StreamRequestHandler):
             req = json.loads(line)
             if not isinstance(req, dict) or type(req.get("action")) is not str:
                 raise ValueError()
+            jobs, radios = session(req.pop("slot", "pi"))
             if req == {"action": "inputs"}:
-                handoff(self.request, meter.inputs.stream)
+                handoff(self.request, jobs.meter.inputs.stream)
                 return
-            reply = dispatch(req)
+            reply = dispatch(req, jobs, radios)
         except (ValueError, KeyError, TypeError, RecursionError):
             reply = {"error": "Invalid selection or another operation is running."}
         except Exception as err:
@@ -563,12 +554,8 @@ class Handler(socketserver.StreamRequestHandler):
 
 
 if __name__ == "__main__":
-    if not re.fullmatch(MAC, LOCAL):
-        sys.exit(2)
     if "--check" in sys.argv:
-        try:
-            check_radio()
-        except (RuntimeError, sp.SubprocessError):
-            sys.exit(1)
-        sys.exit(0 if ready(config()) else 1)
-    run(Handler, jobs.busy)
+        from radios import launch
+
+        sys.exit(launch("fixed", "pi"))
+    run(Handler, busy)

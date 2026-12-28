@@ -24,7 +24,8 @@ def battery(packet, handle):
 
 
 class Meter:
-    def __init__(self):
+    def __init__(self, index=0):
+        self.index = index
         self.target = None
         self.samples = deque(maxlen=80)
         self.thread = None
@@ -53,7 +54,7 @@ class Meter:
         with socket.socket(
             socket.AF_BLUETOOTH, socket.SOCK_RAW, socket.BTPROTO_HCI
         ) as sock:
-            sock.bind((0,))
+            sock.bind((self.index,))
             sock.setsockopt(
                 socket.SOL_HCI, socket.HCI_FILTER, struct.pack("=IIIHxx", 4, 0, 0, 0)
             )
