@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
 import admin
+import input_test
 import radios
 import router
 from pairing import candidates
@@ -69,6 +70,111 @@ class Radios(unittest.TestCase):
         )
         radio.console_key(NS).touch()
         radio.update({"GAMEPAD_MAC": pad, "SWITCH_MAC": NS})
+
+    def test_controller_only_actions(self):
+        radio = self.first
+        jobs = admin.Jobs(radio)
+        self.run.side_effect = lambda *args, **kw: (
+            "BD Address: " + BT1 if args[0] == "hciconfig" else ""
+        )
+        with (
+            patch.multiple(
+                input_test, HELPER=self.pi.env, RUN=self.root, command=self.run
+            ),
+            patch.object(admin.pro2, "LIBRARY", self.pi.env),
+        ):
+            for r in (self.pi, radio):
+                with self.assertRaises(ValueError):
+                    input_test.control(r, "testStart")
+            self.bond(radio, DS)
+            with self.assertRaises(ValueError):
+                input_test.control(radio, "testStart")
+            radio.update({"SWITCH_MAC": "", "DS_RUMBLE": 75})
+            self.second.update({"GAMEPAD_MAC": DS})
+            with self.assertRaises(ValueError):
+                input_test.control(radio, "testStart")
+            self.second.update({"GAMEPAD_MAC": ""})
+            radio.pause.touch()
+            with self.assertRaises(ValueError):
+                input_test.control(radio, "testStart")
+            radio.pause.unlink()
+            with self.assertRaises(ValueError):
+                admin.dispatch({"action": "testStart", "args": "x"}, jobs, self.all)
+            admin.dispatch({"action": "testStart"}, jobs, self.all)
+            unit = "switch-pad-input@usb1.service"
+            self.run.assert_called_with("systemctl", "start", unit, timeout=7)
+            path = input_test.directory(radio.slot)
+            path.mkdir()
+            (path / "ready").touch()
+            input_test.launch("wait", "usb1")
+            with self.assertRaises(ValueError):
+                input_test.control(radio, "testPulse")
+            with patch.object(radios.Radio, "links", return_value={DS: 7}):
+                jobs.meter.snapshot = Mock(return_value={})
+                data = admin.dispatch({"action": "status"}, jobs, self.all)
+                jobs.meter.snapshot.assert_called_once_with(7)
+                self.assertFalse(data["active"])
+                self.assertTrue(data["pro2"]["testRunning"])
+                self.assertFalse(data["radios"]["usb2"]["testing"])
+                admin.dispatch({"action": "testPulse"}, jobs, self.all)
+                self.run.assert_called_with("systemctl", "reload", unit)
+                radio.update({"DS_RUMBLE": 0})
+                with self.assertRaises(ValueError):
+                    input_test.control(radio, "testPulse")
+            admin.dispatch({"action": "testStop"}, jobs, self.all)
+            self.run.assert_called_with("systemctl", "stop", unit)
+            with self.assertRaises(ValueError):
+                input_test.launch("run", "pi")
+
+    def test_input_service_restores_only_owned_adapter(self):
+        self.bond(self.first, DS)
+        self.first.update({"SWITCH_MAC": ""})
+        self.run.side_effect = lambda *args, **kw: (
+            "BD Address: " + BT1 if args[0] == "hciconfig" else ""
+        )
+        props = Mock()
+        dbus = Mock()
+        dbus.Interface.return_value = props
+        fields = dict(
+            Address=BT1,
+            Powered=True,
+            Pairable=False,
+            Discoverable=False,
+            Discovering=False,
+        )
+        props.GetAll.return_value = fields
+        with (
+            patch.multiple(
+                input_test, RUN=self.root, inventory=Mock(return_value=FOUND)
+            ),
+            patch.dict("sys.modules", dbus=dbus),
+            patch.object(os, "execve") as run,
+        ):
+            path = input_test.directory("usb1")
+            path.mkdir()
+            with self.assertRaises(ValueError):
+                input_test.launch("run", "usb1")
+            props.Set.assert_not_called()
+            fields["Powered"] = False
+            input_test.launch("run", "usb1")
+            props.Set.assert_called_once_with(
+                input_test.ADAPTER, "Powered", True, timeout=3
+            )
+            args = run.call_args.args
+            self.assertEqual(args[1][1:], ["hci1", BT1, DS])
+            self.assertEqual(args[2]["RELAY_SLOT"], "usb1")
+            self.assertNotIn("PAD_RADIO", args[2])
+            fields.update(Address=BT2, Powered=True)
+            with self.assertRaises(ValueError):
+                input_test.launch("restore", "usb1")
+            fields.update(Address=BT1)
+            input_test.launch("restore", "usb1")
+            input_test.launch("restore", "usb1")
+            self.assertEqual(props.Set.call_count, 2)
+            props.Set.assert_called_with(
+                input_test.ADAPTER, "Powered", False, timeout=3
+            )
+            self.assertFalse((path / "restore").exists())
 
     def test_blocked_radio_and_legacy_index(self):
         self.bond(self.first, DS)

@@ -1,6 +1,7 @@
 .models,
 .model-tabs,
 .pro2-test,
+.pro2-device,
 .probe {
   display: flex;
   align-items: center;
@@ -10,12 +11,14 @@
   display: none;
 }
 .models,
+.pro2-device,
 .pro2-test {
   justify-content: space-between;
   margin-bottom: 20px;
   flex-wrap: wrap;
 }
 .models span,
+.pro2-device small,
 .pro2-test small {
   color: var(--muted);
   font-size: 13px;
@@ -44,6 +47,7 @@
 .pro2 .map-stage {
   border-color: #83d9ff55;
 }
+.pro2-device,
 .pro2-test {
   padding: 16px 21px;
   margin: 12px 0 0;
@@ -51,9 +55,11 @@
   border-radius: 16px;
   border: 1px solid #83d9ff33;
 }
+.pro2-device > div:first-child,
 .pro2-test > div:first-child {
   flex: 1 1 260px;
 }
+.pro2-device small,
 .pro2-test small {
   display: block;
   margin-top: 4px;
@@ -97,6 +103,24 @@
   color: var(--ice);
   border-color: #83d9ff55;
 }
+.pro2-device[hidden], .pro2-device button[hidden] {
+  display: none;
+}
+.pro2-device .pulse {
+  background: #283942;
+  color: var(--ice);
+}
+.gyro:not([hidden]) {
+  display: flex;
+  align-items: center;
+  font-size: 13px;
+  color: var(--muted);
+  gap: 12px;
+}
+.gyro meter {
+  width: 120px;
+  accent-color: var(--lime);
+}
 @media (max-width: 600px) {
   .model-tabs,
   .probe {
@@ -113,6 +137,7 @@
     gap: 5px;
     font-size: 12px;
   }
+  .pro2-device,
   .pro2-test {
     padding: 14px;
   }

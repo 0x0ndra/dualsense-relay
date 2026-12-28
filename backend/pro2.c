@@ -41,6 +41,51 @@ static int16_t gyro(int raw) {
            precise < -32768 ? -32768 : (int16_t)precise;
 }
 
+/* One tick is 1250 us. Carry fractional ticks between reports. A long pause
+ * starts a fresh interval instead of integrating stale rotation. */
+static void motion30(Pro2 *s, const DsInput *in, uint32_t stamp, uint8_t *p) {
+    uint32_t dt = stamp - s->last_us; /* unsigned subtraction handles rollover */
+    unsigned ticks = 1;
+    if (s->tracking && dt <= 18000) {
+        dt += s->remainder;
+        ticks = dt / 1250;
+        s->remainder = dt % 1250;
+    } else {
+        s->remainder = 0;
+    }
+    s->tracking = true;
+    s->last_us = stamp;
+    s->tick = (s->tick + ticks) & 4095u;
+    p[0] = (uint8_t)s->tick;
+    p[1] = (uint8_t)((s->tick >> 8) | (ticks << 4));
+    for (unsigned i = 0; i < 3; ++i) {
+        int64_t change = (int64_t)in->motion[3+i] * ticks * 936 * INT64_C(4294967296);
+        s->phase[i] += (uint32_t)(change / (INT64_C(13371) * 360 * 800));
+        le32(p + 4 + 4*i, s->phase[i]);
+        le32(p + 16 + 4*i, (uint32_t)in->motion[i] << 16);
+    }
+}
+
+/* Two groups of three subframes. Keep each band's peak across both sides.
+ * DualSense compatibility motors cannot reproduce HD waveform frequencies. */
+bool pro2_rumble(const uint8_t *data, size_t size, unsigned gain, DsEffects *out) {
+    if (!data || !out || size != 33 || gain > 100 || data[0] != 0 ||
+        (data[1] & 0xf0) != 0x50 || (data[17] & 0xf0) != 0x50) return false;
+    unsigned high = 0, low = 0;
+    for (unsigned side = 0; side < 2; ++side) {
+        for (unsigned frame = 0; frame < 3; ++frame) {
+            const uint8_t *p = data + 2 + side*16 + frame*5;
+            unsigned h = (p[1] >> 2) | ((p[2] & 15u) << 6);
+            unsigned l = (p[3] >> 6) | (p[4] << 2);
+            if (h > high) high = h;
+            if (l > low) low = l;
+        }
+    }
+    out->low = (uint8_t)((low * gain * 255 + 51150) / 102300);
+    out->high = (uint8_t)((high * gain * 255 + 51150) / 102300);
+    return true;
+}
+
 void pro2_input(Pro2 *s, DsInput in, uint32_t stamp, uint8_t n[63], uint8_t c[63]) {
     uint8_t extra = ds_route(&s->controls, &in);
     uint8_t face = in.buttons[0] >> 4, side = in.buttons[1], system = in.buttons[2];
@@ -61,7 +106,12 @@ void pro2_input(Pro2 *s, DsInput in, uint32_t stamp, uint8_t n[63], uint8_t c[63
     stick(n + 5, in.sticks, s->deadzone);
     stick(n + 8, in.sticks + 2, s->deadzone);
     n[11] = 0x30;
-    /* Leave audio, NFC and unverified packed IMU fields idle. */
+    if (in.extended) {
+        n[14] = 30;
+        motion30(s, &in, stamp, n + 15);
+    } else {
+        s->tracking = false;
+    }
     c[4] = (face & 1) | ((face & 8) >> 2) | ((face & 6) << 1) |
            ((side & 2) << 5) | ((side & 8) << 4);
     c[5] = ((side >> 4) & 3) | ((side & 128) >> 5) | ((side & 64) >> 3) |
@@ -81,14 +131,19 @@ void pro2_input(Pro2 *s, DsInput in, uint32_t stamp, uint8_t n[63], uint8_t c[63
     }
 }
 
-bool pro2_preview(Pro2 *state, const uint8_t *packet, size_t size,
+bool pro2_frame(Pro2 *state, const uint8_t *packet, size_t size, uint32_t stamp,
                   uint8_t *out, size_t capacity) {
     DsInput in;
     if (!state || !packet || !out || capacity < PRO2_REPORT_SIZE ||
         !state->controls.mapped || !ds_decode(packet, size, &in)) return false;
     uint8_t common[PRO2_REPORT_SIZE];
-    pro2_input(state, in, 0, out, common);
+    pro2_input(state, in, stamp, out, common);
     return true;
+}
+
+bool pro2_preview(Pro2 *state, const uint8_t *packet, size_t size,
+                  uint8_t *out, size_t capacity) {
+    return pro2_frame(state, packet, size, 0, out, capacity);
 }
 
 /* Exercise one physical input offline. Do not retain gestures between probes. */

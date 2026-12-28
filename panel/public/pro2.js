@@ -13,6 +13,10 @@ const pro2 = (() => {
     tester,
     status,
     sample,
+    device,
+    gyro,
+    pending = false,
+    testing = false,
     ready = false,
     revision = 0;
   function link(open) {
@@ -32,7 +36,7 @@ const pro2 = (() => {
         <a aria-current="${!enabled}">Switch Pro</a>
         <a aria-current="${enabled}">Switch 2 Pro <small>${t("Preview", "Náhled")}</small></a>
       </div>
-      <span>${enabled ? t("Local test only · The console still uses Classic.", "Jen místní test · Konzole dál používá Classic.") : t("Current output · Classic", "Aktuální výstup · Classic")}</span>`;
+      <span>${enabled ? t("Local preview · Console output uses Classic.", "Místní náhled · Výstup pro konzoli je Classic.") : t("Current output · Classic", "Aktuální výstup · Classic")}</span>`;
     document.querySelector(".map-head").after(section);
     if (!enabled) return;
     const map = document.getElementById("map");
@@ -40,14 +44,17 @@ const pro2 = (() => {
     tester = document.createElement("div");
     tester.className = "pro2-test";
     tester.innerHTML = `
-      <div><strong>${t("Input test", "Test vstupů")}</strong>
-      <small>${t("Try a button here or press it on a connected DualSense. Physical inputs still reach the game.", "Vyzkoušej tlačítko tady nebo na připojeném DualSense. Fyzické stisky dál ovládají hru.")}</small></div>
+      <div><strong>${t("Button simulator", "Simulace tlačítek")}</strong>
+      <small>${t("Simulated presses stay here. When playing, the real controller still controls the game.", "Tlačítka na obrazovce hru neovlivní. Stisky na ovladači se při hraní dál posílají do konzole.")}</small></div>
       <div class="probe">
         <select aria-label="${t("Test input", "Testovaný vstup")}">${layout.src.map((name, i) => `<option value="${i}">${name}</option>`).join("")}</select>
         <button type="button" disabled>${t("Test", "Vyzkoušet")}</button>
       </div>
-      <output></output>`;
+      <output></output>
+      <label class="gyro" hidden>${t("Rotation", "Otáčení")}<meter min="0" max="100" value="0"></meter></label>`;
     document.querySelector(".map-stage").after(tester);
+    mountDevice();
+    gyro = tester.querySelector("meter");
     status = tester.querySelector("output");
     sample = tester.querySelector("select");
     tester.querySelector("button").onclick = () => probe(+sample.value);
@@ -60,6 +67,60 @@ const pro2 = (() => {
       location.replace(clean);
     });
   }
+  function mountDevice() {
+    device = document.createElement("div");
+    device.className = "pro2-device";
+    device.hidden = true;
+    device.innerHTML = `
+      <div><strong>DualSense · BT500</strong>
+      <small aria-live="polite"></small></div>
+      <div class="probe">
+        <button type="button" class="pulse" disabled>${t("Vibration", "Vibrace")}</button>
+        <button type="button" class="start" disabled></button>
+      </div>`;
+    tester.before(device);
+    device.querySelector(".start").onclick = () => control(testing ? "testStop" : "testStart");
+    device.querySelector(".pulse").onclick = () => control("testPulse");
+  }
+  async function control(action) {
+    if (pending) return;
+    pending = true;
+    device.querySelectorAll("button").forEach((el) => (el.disabled = true));
+    try {
+      await request({ action });
+      if (action === "testPulse") await new Promise((resolve) => setTimeout(resolve, 1000));
+    } catch (e) {
+      toast(e.message);
+    } finally {
+      pending = false;
+      poll();
+    }
+  }
+  function renderDevice(s) {
+    const radio = s.radios?.[s.slot];
+    testing = !!s.pro2?.testRunning;
+    device.hidden = !s.pro2?.testAvailable || (!testing && (s.active || !!s.console));
+    if (device.hidden) return;
+    const start = device.querySelector(".start");
+    const pulse = device.querySelector(".pulse");
+    const offline = !radio?.present || radio.blocked || s.paused;
+    const live = s.padUp && s.battery != null;
+    start.textContent = testing ? t("Stop", "Ukončit") : t("Start 2 min test", "Spustit na 2 min");
+    start.disabled = pending || (!testing && (!s.pad || offline));
+    pulse.hidden = !testing;
+    pulse.disabled = pending || !live || !s.settings.DS_RUMBLE;
+    device.querySelector("small").textContent = offline
+      ? t("Check the adapter in Devices.", "Zkontroluj adaptér v Zařízeních.")
+      : !s.pad
+        ? t("Pair a DualSense in Devices first.", "Nejdřív v Zařízeních spáruj DualSense.")
+        : !testing
+          ? t("Try the controller without a console. The test stops automatically.", "Ovladač vyzkoušíš i bez konzole. Test se ukončí sám.")
+          : !live
+            ? t("Press PS on the paired controller.", "Na spárovaném ovladači stiskni PS.")
+            : !s.settings.DS_RUMBLE
+              ? t("Connected · Vibration is off in Settings.", "Připojeno · V nastavení jsou vibrace vypnuté.")
+              : t("Connected · Try L2, R2 or a short vibration.", "Připojeno · Vyzkoušej L2, R2 nebo krátkou vibraci.");
+  }
   function render(s) {
     ready = s.pro2?.mode === "preview";
     section.hidden = !ready && !enabled;
@@ -68,11 +129,14 @@ const pro2 = (() => {
     tabs[1].href = link(true);
     if (!enabled) return;
     tester.querySelector("button").disabled = !ready;
+    renderDevice(s);
+    gyro.parentElement.hidden = !(s.padUp && s.settings.DS_MOTION && (testing || s.active));
     if (!ready) status.textContent = t("Encoder unavailable", "Převod vstupů není dostupný");
   }
   function reset() {
     if (!enabled) return;
     revision++;
+    gyro.value = 0;
     tester.querySelector("button").disabled = !ready;
     status.textContent = t("Ready to test", "Připraveno k testu");
     document
@@ -137,6 +201,7 @@ const pro2 = (() => {
   }
   function live(data) {
     if (document.querySelector(".pro .sample-lit")) reset();
+    gyro.value = data[9] || 0;
     return output(data, true);
   }
   return { enabled, extra, mount, render, reset, probe, live };

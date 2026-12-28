@@ -41,7 +41,7 @@ int main(void) {
     s.count=255;
     pro2_input(&s,in,0x12345678,n,c);
     assert(n[0]==255 && n[1]==39 && n[2]==255 && n[3]==0xfc && n[4]==9);
-    assert(n[11]==0x30 && !n[12] && !n[13] && !n[14]);
+    assert(n[11]==0x30 && !n[12] && !n[13] && n[14]==30);
     assert(c[4]==0xcf && c[5]==0x1f && c[6]==0xca && c[7]==2);
     assert(!memcmp(c+10,n+5,6));
     assert(c[42]==0x78 && c[45]==0x12 && c[52]==0xfd && c[53]==0xff);
@@ -58,5 +58,43 @@ int main(void) {
     assert(pro2_preview(&s,packet,sizeof(packet),n,sizeof(n)) && n[2]==2);
     assert(!pro2_preview(&s,packet,4,n,sizeof(n)));
     assert(!pro2_preview(&s,packet,sizeof(packet),n,2));
+    assert(!pro2_configure(&s, layout, sizeof(layout), 65, 0));
+    assert(pro2_configure(&s,layout,sizeof(layout),0,0));
+    in.motion[3]=13371;
+    in.motion[4]=-13371;
+    in.motion[5]=0;
+    in.motion[0]=-4096;
+    uint32_t start = UINT32_MAX-4000;
+    pro2_input(&s,in,start,n,c);
+    assert(n[14]==30 && n[15]==1 && n[16]==16);
+    assert(n[31]==0 && n[32]==0 && n[33]==0 && n[34]==0xf0);
+    uint32_t phase=s.phase[0];
+    pro2_input(&s,in,start+7500,n,c);
+    assert(n[15]==7 && n[16]==96);
+    assert(s.phase[0]-phase == (uint32_t)(6*INT64_C(4294967296)*936/(360*800)));
+    assert(s.phase[1] + s.phase[0] == 0 && !s.phase[2]);
+    pro2_input(&s,in,start+11500,n,c);
+    assert(s.remainder==250 && n[16]==48);
+    s.tick=4094;
+    pro2_input(&s,in,start+15000,n,c);
+    assert(n[15]==1 && n[16]==48);
+    pro2_input(&s,in,start+900000,n,c);
+    assert(n[15]==2 && n[16]==16 && s.remainder==0);
+    in.extended=false;
+    pro2_input(&s,in,0,n,c);
+    assert(!n[14] && !s.tracking);
+    uint8_t r[33]={0};
+    r[1]=0x5f; r[17]=0x50;
+    DsEffects fx={.profile=DS_REACTIVE,.strength=4};
+    assert(pro2_rumble(r,sizeof(r),100,&fx) && !fx.low && !fx.high);
+    r[3]=0xfc; r[4]=15; /* high peak on left */
+    r[31]=0xc0; r[32]=255; /* low peak in last subframe of right */
+    assert(pro2_rumble(r,sizeof(r),50,&fx) && fx.low==128 && fx.high==128);
+    assert(fx.profile==DS_REACTIVE && fx.strength==4);
+    assert(pro2_rumble(r,sizeof(r),0,&fx) && !fx.low && !fx.high);
+    assert(!pro2_rumble(r,sizeof(r)-1,80,&fx));
+    assert(!pro2_rumble(r,sizeof(r),101,&fx));
+    r[17]=0x61;
+    assert(!pro2_rumble(r,sizeof(r),80,&fx));
     puts("Pro 2 inputs, both formats, isolation, bounds and rollover OK");
 }

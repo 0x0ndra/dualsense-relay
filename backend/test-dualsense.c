@@ -257,6 +257,7 @@ static void loopback(void) {
     g_autofree char *dest = g_build_filename(dir, "bridge.env", NULL);
     g_assert_true(ds_source_watch_gain(dir));
     save_gain(dir, "DS_RUMBLE=0\n");
+    ds_source_pulse(255,255);
     ds_source_update(now+30000);
     g_assert_cmpint(recv(data[1],out,79,MSG_DONTWAIT), ==, 79);
     g_assert_cmpint(out[6], ==, 0);
@@ -283,6 +284,12 @@ static void loopback(void) {
     }
     g_unlink(dest);
     g_rmdir(dir);
+    ds_source_pulse(255,80);
+    now = g_get_monotonic_time();
+    ds_source_update(now+110000);
+    g_assert_cmpint(recv(data[1],out,79,MSG_DONTWAIT), ==, 79);
+    g_assert_cmpint(out[6], ==, 40);
+    g_assert_cmpint(out[7], ==, 55);
     ds_source_update(now+200000);
     g_assert_cmpint(recv(data[1],out,79,MSG_DONTWAIT), ==, 79);
     g_assert_cmpint(out[6], ==, 0);

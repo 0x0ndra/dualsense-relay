@@ -269,6 +269,7 @@ function render(s) {
   const offline = selected && (!selected.present || selected.blocked);
   const status = selected?.blocked ? t("Bluetooth blocked", "Bluetooth blokováno")
     : offline ? t("Unplugged", "Adaptér odpojen")
+    : s.pro2?.testRunning ? t("Controller test", "Test ovladače")
     : backup ? t("Backup", "Záloha") : s.paused
     ? t("Paused", "Pozastaveno")
     : !s.active

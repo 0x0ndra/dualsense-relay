@@ -24,6 +24,7 @@ extern DsPacer ds_pacer;
 gboolean ds_source_motion_enabled(void);
 void ds_source_set_change_hook(DsSourceHook hook);
 void ds_source_feedback(const uint8_t *packet, size_t size);
+void ds_source_pulse(uint8_t low, uint8_t high);
 void ds_source_update(gint64 now);
 void ds_source_stats(void);
 void ds_source_decorate(uint8_t out[50], gint64 now);

@@ -82,12 +82,12 @@ class Meter:
                 power = battery(packet, target)
                 if power is None or self.target != target:
                     continue
-                self.inputs.publish(packet)
-                if self.preview.viewers:
-                    self.preview.publish(packet)
-                self.power = (time.monotonic(), *power)
                 sec, us = struct.unpack("@ll", meta[2])
                 stamp = sec * 1000000 + us
+                self.inputs.publish(packet)
+                if self.preview.viewers:
+                    self.preview.publish(packet, stamp)
+                self.power = (time.monotonic(), *power)
                 if stamp < first or stamp - first > 1000000:
                     first, count = stamp, 0
                 else:

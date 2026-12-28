@@ -11,6 +11,7 @@ import threading
 import time
 from contextlib import suppress
 
+import input_test
 import pro2
 from meter import Meter, button_delays
 from padstream import handoff
@@ -161,6 +162,8 @@ class Jobs:
                 self.radio.check()
             if action == "pause":
                 self.radio.pause.touch()
+            if input_test.running(self.radio):
+                input_test.control(self.radio, "testStop")
             command("systemctl", "stop", self.radio.unit, timeout=20)
             stopped = True
             if action in ("scan", "console"):
@@ -432,7 +435,8 @@ def status(jobs):
     connected = radio.links()
     active = bool(radio.hci and radio.active())
     profile, wait = performance(radio) if ds in connected and active else (None, None)
-    data = jobs.meter.snapshot(connected.get(ds) if active else None)
+    testing = input_test.running(radio)
+    data = jobs.meter.snapshot(connected.get(ds) if active or testing else None)
     data["buttonDelays"] = button_delays(radio.metrics / "buttons") if active else None
     return dict(
         pads=devices,
@@ -465,6 +469,7 @@ def dispatch(req, jobs, radios):
                 if key == radio.slot
                 else bool(r.hci and r.active()),
                 "paired": bool(r.ready()),
+                "testing": input_test.running(r),
                 "paused": r.pause.exists(),
                 "blocked": r.blocked(),
             }
@@ -475,9 +480,19 @@ def dispatch(req, jobs, radios):
             layout = pro2.mapping(radio)
             settings = result["settings"]
             jobs.meter.preview.configure(
-                (layout, settings["DS_DEADZONE"], settings["DS_TRIGGER_POINT"])
+                (
+                    layout,
+                    settings["DS_DEADZONE"],
+                    settings["DS_TRIGGER_POINT"],
+                    settings["DS_MOTION"],
+                )
             )
-            result["pro2"] = {"mapping": layout, "mode": "preview"}
+            result["pro2"] = {
+                "mapping": layout,
+                "mode": "preview",
+                "testAvailable": radio.slot in USB and input_test.HELPER.is_file(),
+                "testRunning": result["radios"][radio.slot]["testing"],
+            }
         return result
     if not jobs.busy() and (busy() or not radio.hci):
         raise ValueError()
@@ -502,6 +517,15 @@ def dispatch(req, jobs, radios):
             jobs.choice = arg
         else:
             raise ValueError()
+        return {"ok": True}
+    if action in ("testStart", "testStop", "testPulse"):
+        if len(req) != 1 or not pro2.LIBRARY.is_file():
+            raise ValueError()
+        try:
+            with locked():
+                input_test.control(radio, action)
+        except (BlockingIOError, sp.SubprocessError, RuntimeError) as err:
+            raise ValueError() from err
         return {"ok": True}
     if action in ("pro2Map", "pro2Sample"):
         if not pro2.LIBRARY.is_file():

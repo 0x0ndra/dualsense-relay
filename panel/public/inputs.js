@@ -371,7 +371,7 @@ const padPreview = (() => {
         for (const line of lines) {
           if (!line.startsWith("data: ")) continue;
           const v = JSON.parse(line.slice(6));
-          if (!Array.isArray(v) || v.length !== (pro2.enabled ? 19 : 10) || !v.every(Number.isInteger)) continue;
+          if (!Array.isArray(v) || v.length !== (pro2.enabled ? 20 : 10) || !v.every(Number.isInteger)) continue;
           arm(650);
           if (!fresh) {
             fresh = true;
@@ -416,7 +416,7 @@ const padPreview = (() => {
   window.addEventListener("pageshow", sync);
   return {
     update(s) {
-      online = !!(s.active && s.padUp && !s.paused);
+      online = !!((s.active || s.pro2?.testRunning) && s.padUp && !s.paused);
       settings = s.settings;
       sync();
     },

@@ -2,6 +2,8 @@
 
 import ctypes as ct
 import json
+import struct
+import time
 from functools import lru_cache
 from pathlib import Path
 
@@ -48,17 +50,18 @@ def library():
     lib.pro2_size.restype = ct.c_size_t
     size, ptr, u = ct.c_size_t, ct.c_void_p, ct.c_uint
     lib.pro2_configure.argtypes = [ptr, ptr, size, u, u]
-    lib.pro2_preview.argtypes = [ptr, ptr, size, ptr, size]
+    lib.pro2_frame.argtypes = [ptr, ptr, size, ct.c_uint32, ptr, size]
     lib.pro2_example.argtypes = [ptr, u, ptr, size]
-    for fn in (lib.pro2_configure, lib.pro2_preview, lib.pro2_example):
+    for fn in (lib.pro2_configure, lib.pro2_frame, lib.pro2_example):
         fn.restype = ct.c_bool
     return lib
 
 
 class Encoder:
-    """One encoder per adapter. Only mapped buttons and axes leave the Pi."""
+    """One encoder per adapter. Only expose controls and aggregate gyro activity."""
 
-    def __init__(self, values, deadzone, threshold):
+    def __init__(self, values, deadzone, threshold, motion=True):
+        self.motion = motion
         self.lib = library()
         self.state = ct.create_string_buffer(self.lib.pro2_size())
         self.report = ct.create_string_buffer(63)
@@ -68,12 +71,19 @@ class Encoder:
         ):
             raise ValueError()
 
-    def frame(self, packet):
-        if not self.lib.pro2_preview(
-            self.state, bytes(packet), len(packet), self.report, 63
+    def frame(self, packet, stamp=None):
+        if stamp is None:
+            stamp = time.monotonic_ns() // 1000
+        if not self.lib.pro2_frame(
+            self.state, bytes(packet), len(packet), stamp, self.report, 63
         ):
             raise ValueError()
-        return self.report.raw[2:11]
+        # Strongest axis, normalized to 180 deg/s. Never send raw IMU samples.
+        activity = 0
+        if self.motion and self.report.raw[14] == 30:
+            peak = max(map(abs, struct.unpack_from("<hhh", packet, 18)))
+            activity = min(100, peak * 100 // (16 * 180))
+        return self.report.raw[2:11] + bytes([activity])
 
     def example(self, source):
         if type(source) is not int or not 0 <= source < len(DEFAULT):

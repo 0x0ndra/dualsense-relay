@@ -61,7 +61,7 @@ This experimental mode uses one or two dedicated ASUS USB-BT500 adapters (USB ID
 
 1. Complete onboard pairing, enable startup and verify your original setup. Keep its saved pairings. Build the current version and plug in the BT500 adapters.
 2. Run `sudo ./panel/install-radios.sh "$PWD/build"` from the repository root. This registers up to two adapters by Bluetooth address. Run it again to add a second adapter later. On a Pi with a USB radio blocked, check `sudo rfkill list bluetooth` and unblock only the matching numeric ID with `sudo rfkill unblock ID`. Some systems remember this per USB port.
-3. Refresh the dashboard and select **BT500 · 1**. Under **Devices**, add the DualSense, then pair your console on that same adapter. Repeat on **BT500 · 2** with a different DualSense and the same console. Pair one at a time. Leave the existing **Raspberry Pi** profile intact. The dashboard tabs select which profile to manage. The console decides player order.
+3. Refresh the dashboard and select **BT500 · 1**. Under **Devices**, add the DualSense. Optionally [test the controller without the console](pro2.md#check-a-physical-controller-without-a-console). Then pair your console on that same adapter. Repeat on **BT500 · 2** with a different DualSense and the same console. Pair one at a time. Leave the existing **Raspberry Pi** profile intact. The dashboard tabs select which profile to manage. The console decides player order.
 4. To keep the onboard pairing on a recent DualSense, follow [Sony's multi-device instructions](https://www.playstation.com/en-us/support/hardware/dualsense-controller-support/). Use an unused slot on each controller. From power off, hold its face button and then hold PS for five seconds for pairing. Hold the matching combination for three seconds to switch back later.
 
 The router listens for BlueZ events. Each USB adapter needs its own controller and console bonds. An unconfigured USB adapter leaves the original bridge alone. When USB is ready, an existing onboard connection can finish. Unplug both adapters or pause both USB profiles to return to the onboard bridge, provided its profile is enabled. Switching radios breaks the affected Bluetooth link and may require switching slots on the DualSense. A profile's mappings, vibration settings, live inputs and metrics stay separate. The router does not start discovery.
@@ -69,6 +69,7 @@ The router listens for BlueZ events. Each USB adapter needs its own controller a
 To disable USB routing before restoring normal Bluetooth, first stop the router and both instances.
 
 ```sh
+sudo systemctl stop switch-pad-input@usb1.service switch-pad-input@usb2.service
 sudo systemctl disable --now switch-pad-router.service
 sudo systemctl stop switch-pad@usb1.service switch-pad@usb2.service
 ```

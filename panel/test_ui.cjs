@@ -77,6 +77,17 @@ async function check(browser, lang, width) {
       state.pro2.mapping = route.request().postDataJSON().mapping;
       return route.fulfill({ json: { mapping: state.pro2.mapping } });
     }
+    if (action === "inputs")
+      return route.fulfill({ contentType: "text/event-stream", body: "" });
+    if (["testStart", "testStop", "testPulse"].includes(action)) {
+      assert.equal(slot, "usb2");
+      actions.push([action, slot]);
+      state.pro2.testRunning = action !== "testStop";
+      state.radios.usb2.testing = state.pro2.testRunning;
+      state.padUp = state.pro2.testRunning;
+      state.battery = state.padUp ? 80 : null;
+      return route.fulfill({ json: { ok: true } });
+    }
     actions.push([action, mac]);
     if (action === "scan") state.job = { action, step: "choose", found: ["Other pad"] };
     else if (action === "console") state.job = { action, step: "confirm", peer: "Other console" };
@@ -161,6 +172,9 @@ async function check(browser, lang, width) {
     assert.match(await page.locator("#modal").innerText(), /BT500/);
     await click("close");
     await page.locator('nav a[href="#map"]').click();
+    state.pro2.testAvailable = true;
+    state.active = false;
+    state.console = "";
     await page.locator(".model-tabs a").last().click();
     await page.locator(".pro2-test button:enabled").waitFor();
     await page.locator(".pro2-test button").click();
@@ -174,10 +188,19 @@ async function check(browser, lang, width) {
       await page.screenshot({
         path: path.join(process.env.RELAY_PREVIEW, next + "-" + width + "-pro2.png"),
       });
+    assert.equal(await page.locator(".pro2-device .pulse").isVisible(), false);
+    await page.locator(".pro2-device .start").click();
+    await page.locator(".pro2-device .pulse:enabled").waitFor();
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
     const decoded = await page.evaluate(() => {
-      const result = pro2.live([0, 0, 12, 0, 8, 128, 0, 8, 128]);
+      const result = pro2.live([0, 0, 12, 0, 8, 128, 0, 8, 128, 45]);
       return { buttons: [...result.buttons], sticks: result.sticks };
     });
+    assert.equal(await page.locator(".gyro meter").evaluate((el) => el.value), 45);
+    await page.locator(".pro2-device .pulse").click();
+    await page.locator(".pro2-device .start").click();
+    await page.locator(".pro2-device .pulse").waitFor({ state: "hidden" });
+    assert.deepEqual(actions.slice(-3), [["testStart", "usb2"], ["testPulse", "usb2"], ["testStop", "usb2"]]);
     assert.deepEqual(decoded, { buttons: ["gr", "gl"], sticks: [128, 128, 128, 128] });
     await page.locator(".layout-bar button").click();
     await page.locator(".layout-source select").selectOption("10");

@@ -30,6 +30,7 @@ const radioPanel = (() => {
         ? t("Unplugged", "Odpojeno")
         : radio.blocked
           ? t("Blocked", "Blokováno")
+          : radio.testing ? t("Testing", "Testování")
           : radio.active
           ? t("Active", "Aktivní")
           : radio.paused
@@ -37,7 +38,7 @@ const radioPanel = (() => {
             : radio.paired
               ? id === "pi" ? t("Backup", "Záloha") : t("Stopped", "Zastaveno")
               : t("Set up", "Nastavit");
-      status.classList.toggle("running", radio.active);
+      status.classList.toggle("running", !!(radio.active || radio.testing));
       button.append(title, status);
       button.onclick = () => {
         if (id === slot) return;

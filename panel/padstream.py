@@ -94,7 +94,7 @@ class Inputs:
             self.stamp = 0
             self.condition.notify_all()
 
-    def publish(self, packet):
+    def publish(self, packet, stamp=None):
         # Called by the panel's passive HCI meter, never by the bridge.
         if not self.viewers:
             return
@@ -122,7 +122,7 @@ class Inputs:
                 try:
                     if not self.encoder:
                         self.encoder = Encoder(*self.options)
-                    native = self.encoder.frame(packet[9:])
+                    native = self.encoder.frame(packet[9:], stamp)
                 except (ValueError, OSError, AttributeError):
                     self.reset()
                     return

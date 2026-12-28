@@ -9,9 +9,11 @@ units=/etc/systemd/system
 [[ -x $checkout/build-pro/pcble2gamepad-pro-poc ]]
 [[ -f $units/switch-pad.service.d/relay.conf ]]
 # Keep the original binary, settings and controller identities intact.
+install -m 755 "$checkout/build-pro/relay-input-test" /opt/switch-pad/relay-input-test
+install -m 644 switch-pad-input@.service /etc/systemd/system/
 install -m 644 "$checkout/build-pro/relay-pro2.so" "$dir/"
 install -m 755 "$checkout/build-pro/pcble2gamepad-pro-poc" /opt/switch-pad/relay-usb
-install -m 644 admin.py pro2.py radios.py router.py pairing.py meter.py padstream.py web.py pair_agent.py "$dir/"
+install -m 644 admin.py input_test.py pro2.py radios.py router.py pairing.py meter.py padstream.py web.py pair_agent.py "$dir/"
 install -m 644 public/* "$dir/public/"
 radio=$(sed -n 's/^PAD_RADIO=//p' /etc/switch-pad/panel.env)
 PAD_RADIO=$radio python3 -B -s "$dir/radios.py" enroll
@@ -19,6 +21,7 @@ PAD_RADIO=$radio python3 -B -s "$dir/radios.py" enroll
 install -m 644 switch-pad-router.service switch-pad@.service "$units/"
 install -m 644 native-radio.conf "$units/switch-pad.service.d/zz-radio.conf"
 systemctl daemon-reload
+systemd-analyze verify switch-pad-input@usb1.service
 systemd-analyze verify switch-pad.service switch-pad@usb1.service switch-pad-router.service
 systemctl enable switch-pad-router.service
 systemctl restart switch-pad-router.service

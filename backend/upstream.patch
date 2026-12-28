@@ -15,7 +15,7 @@ diff --git a/poc/meson.build b/poc/meson.build
 index 78b84eb..d6089b9 100644
 --- a/poc/meson.build
 +++ b/poc/meson.build
-@@ -2,5 +2,18 @@ project('pcble2gamepad-pro-poc', 'c', default_options: ['c_std=c11', 'warning_le
+@@ -2,5 +2,21 @@ project('pcble2gamepad-pro-poc', 'c', default_options: ['c_std=c11', 'warning_le
  gio = dependency('gio-unix-2.0')
  bt = dependency('bluez')
  json = dependency('json-glib-1.0')
@@ -32,6 +32,9 @@ index 78b84eb..d6089b9 100644
 +              '-Wl,--wrap=getsockopt,--wrap=setsockopt'],
 +  dependencies: [gio, bt]))
 +
++executable('relay-input-test',
++  ['input-test.c', 'pro2.c', 'ds-wire.c', 'ds-pacer.c', 'ds-source.c', 'link-tune.c'],
++  dependencies: [gio, bt])
 +shared_library('relay-pro2', ['pro2.c', 'ds-wire.c'], name_prefix: '')
 +test('pro2', executable('test-pro2', ['test-pro2.c', 'pro2.c', 'ds-wire.c'],
 +  c_args: ['-UNDEBUG']))

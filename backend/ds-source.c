@@ -188,6 +188,15 @@ void ds_source_feedback(const uint8_t *packet, size_t size) {
     effects.lights = state->lights;
 }
 
+/* Diagnostic process only. Respect the user's gain and bound the pulse. */
+void ds_source_pulse(uint8_t low, uint8_t high) {
+    if (!connected_at || !enhanced || !gain || !reports) return;
+    effects.low = (uint8_t)(MIN(low, 110) * gain / 100);
+    effects.high = (uint8_t)(MIN(high, 110) * gain / 100);
+    rumble_until = g_get_monotonic_time() + 140000;
+    dirty = TRUE;
+}
+
 void ds_source_update(gint64 now) {
     if (!enhanced || !connected_at || !reports || now < retry_at) return;
     if (effects.high || effects.low || peak_high || peak_low) {
