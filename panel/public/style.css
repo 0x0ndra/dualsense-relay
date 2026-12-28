@@ -557,10 +557,11 @@ footer button {
 footer i svg {
   width: 16px;
 }
-footer a {
+footer small {
   margin-left: 8px;
-  font-family: ui-monospace, monospace;
-  font-weight: 500;
+  font:
+    500 12px ui-monospace,
+    monospace;
 }
 .columns {
   grid-template-columns: repeat(2, minmax(0, 1fr));
