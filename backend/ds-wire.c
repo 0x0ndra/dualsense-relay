@@ -81,6 +81,33 @@ bool ds_map_parse(DsMap *map, const char *text) {
     return true;
 }
 
+bool ds_tuning(DsTuning *out, const uint8_t *values, size_t size) {
+    if (!out || !values || size != sizeof(*out)) return false;
+    for (unsigned i = 0; i < size; ++i) {
+        unsigned low = i < 4 ? 96 : i < 7 ? 64 : 0;
+        unsigned high = i < 4 ? 160 : i < 7 ? 192 : i < 9 ? 48 : 2;
+        if (values[i] < low || values[i] > high) return false;
+    }
+    memcpy(out, values, size);
+    return true;
+}
+
+/* Recenter physical inputs before remapping. Scale each half independently
+ * to keep both endpoints reachable without filtering or extra frames. */
+static void calibrate(const DsTuning *t, DsInput *in) {
+    for (int i = 0; i < 4; ++i) {
+        int c = t->center[i], x = in->sticks[i];
+        if (c == 128) continue;
+        int span = x < c ? c : 255 - c;
+        int distance = x < c ? c - x : x - c;
+        int scaled = (distance * (x < c ? 128 : 127) + span / 2) / span;
+        in->sticks[i] = (uint8_t)(x < c ? 128 - scaled : 128 + scaled);
+    }
+    if (in->extended)
+        for (int i = 0; i < 3; ++i)
+            in->motion[3+i] -= (int)t->gyro[i] - 128;
+}
+
 static const uint8_t masks[14][3] = {
     [DS_CAPTURE]={0,0,2}, [DS_L3]={0,64,0}, [DS_R3]={0,128,0},
     [DS_MINUS]={0,16,0}, [DS_PLUS]={0,32,0}, [DS_L]={0,1,0}, [DS_R]={0,2,0},
@@ -91,6 +118,7 @@ static const uint8_t masks[14][3] = {
 /* The last three destinations are available only in the Pro 2 encoder.
  * Classic parsing and the stored DS_MAP vocabulary stay unchanged. */
 uint8_t ds_route(DsControls *ctl, DsInput *input) {
+    if (ctl->tuning.center[0]) calibrate(&ctl->tuning, input);
     if (!input->extended) {
         ctl->clicked = false;
         ctl->pressed = 0;

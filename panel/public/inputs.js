@@ -27,6 +27,7 @@ const padPreview = (() => {
     online = false,
     player = 1,
     settings = {},
+    tuning,
     streaming,
     retry,
     watchdog;
@@ -182,7 +183,7 @@ const padPreview = (() => {
         const [node, cap] = caps[i],
           scale = sticks[i][2] * 0.59;
         const axis = (a) =>
-          Math.abs(a - 128) < (pro ? settings.DS_DEADZONE || 8 : 4) ? 0 : (a - 128) / 128;
+          Math.abs(a - 128) < (pro ? (pro2.enabled ? 1 : settings.DS_DEADZONE || 8) : 4) ? 0 : (a - 128) / 128;
         const dx = axis(v[2 * i]),
           dy = axis(v[2 * i + 1]);
         const ratio = scale / Math.max(1, Math.hypot(dx, dy));
@@ -228,7 +229,17 @@ const padPreview = (() => {
         else sources.delete(key);
       }
     }
-    const local = layout.translate(sources, v);
+    if (padTuning.visible) {
+      padTuning.preview(v, sources);
+      return;
+    }
+    const local = layout.translate(sources, pro2.enabled ? padTuning.center(v, tuning) : v);
+    if (pro2.enabled && layout.editing && tuning) {
+      local.sticks = local.sticks.map((value, i) => {
+        const extent = value < 128 ? -128 : 127;
+        return 128 + Math.round(extent * padTuning.response((value - 128)/extent, i >> 1, tuning, Math.abs(extent)));
+      });
+    }
     const { buttons: translated, sticks } = pro2.enabled && !layout.editing
       ? pro2.live(v.slice(10)) : local;
     // Keep very short taps visible for a few display frames, without delaying presses.
@@ -270,6 +281,7 @@ const padPreview = (() => {
     triggers = [false, false];
     held.clear();
     lastFrame = null;
+    padTuning.preview(null);
     home(null, null, false);
     ds(null, null, false);
     pro(null, null, false);
@@ -284,7 +296,7 @@ const padPreview = (() => {
       online &&
       enabled &&
       !document.hidden &&
-      (!hero.closest("section").hidden || !document.getElementById("map").hidden)
+      (!hero.closest("section").hidden || !document.getElementById("map").hidden || padTuning.visible)
     );
   }
   async function connect() {
@@ -367,6 +379,7 @@ const padPreview = (() => {
       }
       online = !!((s.active || s.pro2?.testRunning) && s.padUp && !s.paused);
       settings = s.settings;
+      tuning = s.padProfile?.tuning;
       sync();
     },
   };

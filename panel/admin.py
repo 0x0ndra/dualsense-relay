@@ -193,6 +193,7 @@ class Jobs:
                     raise RuntimeError("The Pi could not remove this controller.")
                 if self.radio.slot == "pi":
                     pro2.profile_path(self.radio, arg).unlink(missing_ok=True)
+                    pro2.presets_path(self.radio, arg).unlink(missing_ok=True)
                 if self.radio.config()["GAMEPAD_MAC"] == arg:
                     self.radio.update({"GAMEPAD_MAC": ""})
             elif action == "forgetConsole":
@@ -517,16 +518,19 @@ def pro2_status(jobs, result):
                 confirmed[native.state(slot).with_name("profile").read_bytes()] = slot
         for player, meter in zip(players, (jobs.meter, jobs.other), strict=False):
             mac = result["pads"][player["index"]]
-            layout = pro2.profile(radio, mac, shared)
+            layout, tuning = pro2.read_profile(radio, mac, shared)
             player["mapping"] = layout
-            slot = confirmed.get(mac.encode("ascii") + bytes(layout))
+            player["tuning"] = tuning
+            player["games"] = pro2.presets(radio, mac)
+            suffix = [] if tuning == pro2.NEUTRAL else tuning
+            slot = confirmed.get(mac.encode("ascii") + bytes(layout + suffix))
             player["applied"] = slot is not None
             player["buttonDelays"] = (
                 button_delays(native.state(slot).with_name("buttons"))
                 if slot and result["consoleLinks"][slot] and player["connected"]
                 else None
             )
-            meter.preview.configure((layout, *options))
+            meter.preview.configure((layout, *options, tuning))
     else:
         jobs.meter.preview.configure((shared, *options))
     return {
@@ -607,6 +611,25 @@ def dispatch(req, jobs, radios):
         except (BlockingIOError, sp.SubprocessError, RuntimeError) as err:
             raise ValueError() from err
         return {"ok": True}
+    if action in ("pro2Tune", "pro2Calibrate"):
+        if (
+            not pro2.LIBRARY.is_file()
+            or radio.slot != "pi"
+            or not native.marker().is_file()
+            or type(arg) is not str
+            or not radio.pad(arg)
+        ):
+            raise ValueError()
+        if action == "pro2Tune":
+            return pro2.tune(radio, arg, req)
+        handle = radio.links().get(arg)
+        meter = next((m for m in (jobs.meter, jobs.other) if m.target == handle), None)
+        if handle is None or meter is None:
+            raise ValueError()
+        result = meter.calibrate(handle)
+        if result is None or radio.links().get(arg) != handle:
+            return {"unstable": True}
+        return {"calibration": result}
     if action in ("pro2Map", "pro2Sample"):
         if not pro2.LIBRARY.is_file():
             raise ValueError()

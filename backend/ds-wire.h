@@ -25,8 +25,17 @@ enum { DS_INPUTS = 29 };
 typedef struct { uint8_t to[DS_INPUTS]; } DsMap;
 bool ds_map_parse(DsMap *map, const char *text);
 
+/* Optional profile suffix, in wire order. Gyro offsets use a +128 bias.
+ * A zero-initialized struct means the original, uncalibrated response. */
+typedef struct {
+    uint8_t center[4], gyro[3], zone[2], curve[2];
+} DsTuning;
+_Static_assert(sizeof(DsTuning) == 11, "Unexpected tuning layout");
+bool ds_tuning(DsTuning *out, const uint8_t *values, size_t size);
+
 typedef struct {
     DsMap map;
+    DsTuning tuning;
     bool mapped;
     enum DsShortcut left, right, held;
     unsigned threshold;

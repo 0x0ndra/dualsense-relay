@@ -28,6 +28,17 @@ Each pad starts with the existing Switch 2 Pro preview layout. Its first custom 
 
 An active backend confirms each new layout to the panel. When upgrading an already running game, reconnect each DualSense once to load the updated backend. Later edits take effect during play.
 
+## Calibration and game profiles
+
+Select a DualSense and open **Settings → Stick response**. This section applies only to the selected controller in Switch 2 Pro mode.
+
+1. Rest the pad on a solid surface, release both sticks and press **Calibrate**. Keep it still for 1.5 seconds. The panel rejects unstable, interrupted or out-of-range measurements.
+2. Check both graphs and press **Apply tuning**. The first number shows deflection after centering and mapping. The second shows the expected output. Centering preserves both ends of each axis. Gyro calibration corrects the resting offset.
+3. Adjust the two output sticks separately. **Linear** follows the stick, **Precise** gives finer control near the center, and **Quick** gives more output with less travel. Dead zone zero inherits the shared setting. A custom curve or dead zone stretches the remaining travel to full scale.
+4. Save the current button assignments, curves and dead zones under a game name. Each pad holds up to eight presets. Pick **Use profile** to switch manually. Store any layout you want to keep before loading another. Calibration stays with the physical pad.
+
+**Default tuning → Apply tuning** resets centers, gyro offsets, curves and dead zones. Saved game presets and button assignments stay intact. To reset buttons separately, use the button map. Forgetting the controller removes its tuning and presets.
+
 ## Input timing
 
 On a BT500 that can send a full report in one packet, the bridge waits for a free transmit buffer before building a report. A delayed send uses the newest sticks and motion. The bridge keeps up to four button transitions in order, discarding old transitions after 40 ms or on overflow. Controllers that require fragmented reports keep the original transfer path.

@@ -41,30 +41,118 @@ def profile_path(radio, mac):
     return radio.directory / f"pro2-map-{mac}.csv"
 
 
-def profile(radio, mac, fallback):
+# Physical stick centers and signed gyro corrections (+128), followed by
+# output dead zones (0 inherits the global value) and response curves.
+NEUTRAL = [128] * 7 + [0] * 4
+LIMITS = [(96, 160)] * 4 + [(64, 192)] * 3 + [(0, 48)] * 2 + [(0, 2)] * 2
+CONFLICT = {"error": "Mapping changed in another tab. Reload the current layout."}
+
+
+def checked_tuning(values):
+    if type(values) is not list or len(values) != len(LIMITS):
+        raise ValueError()
+    for n, (low, high) in zip(values, LIMITS, strict=True):
+        if type(n) is not int or not low <= n <= high:
+            raise ValueError()
+    return values
+
+
+def read_profile(radio, mac, fallback):
     path = profile_path(radio, mac)
     try:
-        data = path.read_text().split(",")
-        if any(not re.fullmatch("[0-9]{1,2}", n) for n in data):
-            return fallback
-        return validate([int(n) for n in data])
+        first, separator, last = path.read_text().partition("\n")
+        layout = validate(parse_row(first))
+        tuning = checked_tuning(parse_row(last)) if separator else NEUTRAL.copy()
+        return layout, tuning
     except (OSError, ValueError):
-        return fallback
+        return fallback, NEUTRAL.copy()
+
+
+def parse_row(row):
+    fields = row.split(",")
+    if any(not re.fullmatch("[0-9]{1,3}", n) for n in fields):
+        raise ValueError()
+    return [int(n) for n in fields]
+
+
+def write_profile(radio, mac, layout, tuning):
+    data = ",".join(map(str, validate(layout)))
+    if checked_tuning(tuning) != NEUTRAL:
+        data += "\n" + ",".join(map(str, tuning))
+    atomic_write(profile_path(radio, mac), data)
 
 
 def save(radio, req, mac=None):
     layout = validate(req["mapping"])
     current = mapping(radio)
     if mac is not None:
-        current = profile(radio, mac, current)
+        current, tuning = read_profile(radio, mac, current)
     if validate(req["base"]) != current:
-        return {"error": "Mapping changed in another tab. Reload the current layout."}
+        return CONFLICT
     if layout != current:
         if mac is None:
             atomic_write(radio.directory / "pro2-map.json", json.dumps(layout) + "\n")
         else:
-            atomic_write(profile_path(radio, mac), ",".join(map(str, layout)))
+            write_profile(radio, mac, layout, tuning)
     return {"mapping": layout}
+
+
+def presets_path(radio, mac):
+    return profile_path(radio, mac).with_suffix(".games.json")
+
+
+def checked_name(name):
+    if (
+        type(name) is not str
+        or not re.fullmatch(r"[\w .+&'()!–-]{1,28}", name)
+        or not name.strip()
+    ):
+        raise ValueError()
+    return name.strip()
+
+
+def presets(radio, mac):
+    path = presets_path(radio, mac)
+    if not path.exists():
+        return {}
+    saved = json.loads(path.read_text())
+    if type(saved) is not dict or len(saved) > 8:
+        raise ValueError()
+    for name, values in saved.items():
+        checked_name(name)
+        if type(values) is not list:
+            raise ValueError()
+        validate(values[:29])
+        checked_tuning(NEUTRAL[:7] + values[29:])
+    return saved
+
+
+def tune(radio, mac, req):
+    layout, tuning = read_profile(radio, mac, mapping(radio))
+    if validate(req["mapping"]) != layout or checked_tuning(req["base"]) != tuning:
+        return CONFLICT
+    op = req["operation"]
+    if op == "apply":
+        write_profile(radio, mac, layout, checked_tuning(req["tuning"]))
+        return {"ok": True}
+    games = presets(radio, mac)
+    name = checked_name(req["name"])
+    if op == "remember":
+        if name in games or len(games) >= 8:
+            return CONFLICT
+        games[name] = layout + tuning[7:]
+    elif op in ("load", "delete"):
+        if name not in games or games[name] != req["values"]:
+            return CONFLICT
+        values = games.pop(name)
+        if op == "load":
+            # Never carry a physical calibration in a game preset.
+            write_profile(radio, mac, values[:29], tuning[:7] + values[29:])
+            return {"ok": True}
+    else:
+        raise ValueError()
+    atomic_write(presets_path(radio, mac), json.dumps(games) + "\n")
+    return {"ok": True}
 
 
 @lru_cache(maxsize=1)
@@ -74,9 +162,10 @@ def library():
     lib.pro2_size.restype = ct.c_size_t
     size, ptr, u = ct.c_size_t, ct.c_void_p, ct.c_uint
     lib.pro2_configure.argtypes = [ptr, ptr, size, u, u]
+    lib.pro2_tune.argtypes = [ptr, ptr, size]
     lib.pro2_frame.argtypes = [ptr, ptr, size, ct.c_uint32, ptr, size]
     lib.pro2_example.argtypes = [ptr, u, ptr, size]
-    for fn in (lib.pro2_configure, lib.pro2_frame, lib.pro2_example):
+    for fn in (lib.pro2_configure, lib.pro2_tune, lib.pro2_frame, lib.pro2_example):
         fn.restype = ct.c_bool
     return lib
 
@@ -84,7 +173,7 @@ def library():
 class Encoder:
     """One encoder per adapter. Only expose controls and aggregate gyro activity."""
 
-    def __init__(self, values, deadzone, threshold, motion=True):
+    def __init__(self, values, deadzone, threshold, motion=True, tuning=None):
         self.motion = motion
         self.lib = library()
         self.state = ct.create_string_buffer(self.lib.pro2_size())
@@ -93,6 +182,10 @@ class Encoder:
         if not self.lib.pro2_configure(
             self.state, layout, len(layout), deadzone, threshold
         ):
+            raise ValueError()
+
+        self.tuning = checked_tuning(tuning) if tuning is not None else NEUTRAL
+        if not self.lib.pro2_tune(self.state, bytes(self.tuning), len(self.tuning)):
             raise ValueError()
 
     def frame(self, packet, stamp=None):
@@ -105,8 +198,12 @@ class Encoder:
         # Strongest axis, normalized to 180 deg/s. Never send raw IMU samples.
         activity = 0
         if self.motion and self.report.raw[14] == 30:
-            peak = max(map(abs, struct.unpack_from("<hhh", packet, 18)))
-            activity = min(100, peak * 100 // (16 * 180))
+            x, y, z = struct.unpack_from("<hhh", packet, 18)
+            peak = max(
+                abs(n - (self.tuning[i + 4] - 128) * 16 * 936 / 13371)
+                for i, n in enumerate((-z, -x, y))
+            )
+            activity = min(100, int(peak * 100 / (16 * 180)))
         return self.report.raw[2:11] + bytes([activity])
 
     def example(self, source):

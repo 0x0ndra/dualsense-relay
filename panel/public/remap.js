@@ -332,7 +332,7 @@ const layout = (() => {
       (b) =>
         (b.onclick = () => {
           if (!testing && state?.route === "native" && b.closest(".pad-options")) {
-            if (dirty || saving || livePanel.pending || draft)
+            if (dirty || saving || livePanel.pending || draft || padTuning.locked)
               return toast(t("Save or discard changes first.", "Nejdřív ulož nebo zruš změny."));
             const url = new URL(location.href);
             url.searchParams.set("preview", "pro2");
@@ -391,9 +391,9 @@ const layout = (() => {
     }
     refresh();
   }
-  function translate(down, v) {
-    const map = current(),
-      levels = Array(testing ? 31 : 28).fill(0),
+  function translate(down, v, previewMap) {
+    const map = previewMap || current(),
+      levels = Array(31).fill(0),
       pressed = new Set(down);
     for (const key of down) {
       const index = keys.indexOf(key);
@@ -407,11 +407,11 @@ const layout = (() => {
       levels[map[from]] = Math.max(levels[map[from]], n);
       if (n >= 64) pressed.add(keys[from]);
     }
-    if (learn && draft && !view.hidden) {
+    if (!previewMap && learn && draft && !view.hidden) {
       const key = [...pressed].find((k) => !seen.has(k));
       if (key) select(keys.indexOf(key));
     }
-    seen = pressed;
+    if (!previewMap) seen = pressed;
     const buttons = new Set();
     for (let i = 0; i <= 18; i++) {
       if (levels[i] < 64 || i === 14) continue;

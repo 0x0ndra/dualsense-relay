@@ -129,7 +129,7 @@ const pro2 = (() => {
   }
   function preferActive() {
     if (enabled || location.hash !== "#map" || !ready || !nativeMode ||
-        new URL(location.href).searchParams.has("preview") || layout.editing || dirty || saving) return;
+        new URL(location.href).searchParams.has("preview") || layout.editing || dirty || saving || padTuning.locked) return;
     location.replace(link(true));
   }
   let nativeMode = false;

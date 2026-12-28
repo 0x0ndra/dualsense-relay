@@ -23,6 +23,66 @@ def battery(packet, handle):
     return (100 if status == 2 else min(level * 10, 100), status == 1)
 
 
+class Calibration:
+    """Short, opt-in measurement. Retain aggregates only, never raw samples."""
+
+    def __init__(self):
+        self.done = threading.Event()
+        self.start = self.last = None
+        self.count = 0
+        self.totals = [0] * 7
+        self.low = self.high = None
+        self.result = None
+
+    def add(self, packet, stamp):
+        if self.done.is_set():
+            return
+        if self.start is None:
+            self.start = self.last = stamp
+        if (
+            not 0 <= stamp - self.last <= 150000
+            or packet[19] != 8
+            or packet[20]
+            or packet[21] & 7
+            or max(packet[16:18]) > 8
+        ):
+            self.done.set()
+            return
+        self.last = stamp
+        x, y, z, ax, ay, az = struct.unpack_from("<6h", packet, 27)
+        # Match ds_decode's axis order, sign and truncation toward zero.
+        sample = [
+            *packet[12:16],
+            *[int(n * 13371 / (16 * 936)) for n in (-z, -x, y)],
+            ax,
+            ay,
+            az,
+        ]
+        if self.low is None:
+            self.low, self.high = sample.copy(), sample.copy()
+        for i, n in enumerate(sample):
+            self.low[i] = min(self.low[i], n)
+            self.high[i] = max(self.high[i], n)
+            span = 8 if i < 4 else 22 if i < 7 else 500
+            if (
+                self.high[i] - self.low[i] > span
+                or (i < 4 and abs(n - 128) > 32)
+                or (4 <= i < 7 and abs(n) > 48)
+            ):
+                self.done.set()
+                return
+            if i < 7:
+                self.totals[i] += n
+        self.count += 1
+        if stamp - self.start >= 1500000:
+            if self.count >= 100:
+                self.result = [
+                    round(total / self.count) + (128 if i >= 4 else 0)
+                    for i, total in enumerate(self.totals)
+                ]
+            self.done.set()
+
+
 class Meter:
     def __init__(self, index=0):
         self.index = index
@@ -30,6 +90,7 @@ class Meter:
         self.samples = deque(maxlen=80)
         self.thread = None
         self.power = None
+        self.capture = None
         self.latest = 0
         self.inputs = Inputs()
         self.preview = Inputs(preview=True)
@@ -51,6 +112,17 @@ class Meter:
                 battery=self.power[1], charging=self.power[2], gaps=list(self.samples)
             )
         return dict(battery=None, charging=False, gaps=[])
+
+    def calibrate(self, handle):
+        if handle is None or self.target != handle:
+            return None
+        capture = self.capture = Calibration()
+        try:
+            if capture.done.wait(2.4) and self.target == handle:
+                return capture.result
+            return None
+        finally:
+            self.capture = None
 
     def measure(self):
         with socket.socket(
@@ -84,6 +156,9 @@ class Meter:
                     continue
                 sec, us = struct.unpack("@ll", meta[2])
                 stamp = sec * 1000000 + us
+                capture = self.capture
+                if capture is not None:
+                    capture.add(packet, stamp)
                 self.inputs.publish(packet)
                 if self.preview.viewers:
                     self.preview.publish(packet, stamp)

@@ -95,6 +95,30 @@ class Pro2Preview(unittest.TestCase):
         self.assertIsNone(preview.value)
         self.assertIsNone(preview.encoder)
 
+    def test_calibrated_preview_and_trigger_presets(self):
+        packet = bytearray(79)
+        packet[:2] = bytes([161, 49])
+        packet[3:7] = bytes([133, 126, 128, 127])
+        packet[10] = 8
+        packet[18:24] = bytes([246, 255, 5, 0, 6, 0])
+        packet[75:] = zlib.crc32(packet[:75]).to_bytes(4, "little")
+        options = [133, 126, 128, 127, 123, 136, 132, 5, 11, 1, 2]
+        encoder = pro2.Encoder(pro2.DEFAULT, 8, 0, True, options)
+        self.assertEqual(
+            list(encoder.frame(packet)), [0, 0, 0, 0, 8, 128, 0, 8, 128, 0]
+        )
+        self.assertEqual(encoder.example(10), [1, 0, 0, 0, 8, 128, 0, 8, 128])
+        packet[3] = 194
+        packet[5] = 198
+        packet[75:] = zlib.crc32(packet[:75]).to_bytes(4, "little")
+        report = encoder.frame(packet)
+        left = report[3] | (report[4] & 15) << 8
+        right = report[6] | (report[7] & 15) << 8
+        self.assertLess(left, 2650)
+        self.assertGreater(right, 3350)
+        with self.assertRaises(ValueError):
+            pro2.Encoder(pro2.DEFAULT, 8, 0, True, options[:9])
+
     def test_profiles_cannot_change_classic(self):
         with patch.multiple(radios, ETC=self.root, RUN=self.root):
             pi = radios.Radio("pi", "", "hci0")

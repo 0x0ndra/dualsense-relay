@@ -1,0 +1,135 @@
+.tuning {
+  margin-bottom: 20px;
+}
+.tune-title, .tune-cal, .tune-actions, .tuning h3, .curves, .game-select, .game-new {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.tune-title, .tune-cal {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.tuning small {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.65;
+}
+.tuning h3 {
+  font-size: 16px;
+  margin: 0;
+  letter-spacing: -.3px;
+}
+.tuning h3 small, .response h3 output {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.tune-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin: 20px 0;
+}
+.response {
+  --signal: #bef764;
+  border-radius: 17px;
+  padding: 18px 22px;
+  background: #101113;
+  border: 1px solid var(--line);
+}
+.response + .response { --signal: #86d6ff; }
+.response h3 b {
+  text-align: center;
+  font-size: 14px;
+  background: var(--signal);
+  color: #14171a;
+  border-radius: 50%;
+  width: 25px;
+  line-height: 25px;
+}
+.transfer svg {
+  display: block;
+  width: 100%;
+  height: 142px;
+  margin: 12px auto;
+  fill: none;
+  stroke: #2a2d31;
+  stroke-width: .8;
+}
+.transfer .reference {
+  stroke: #53565b;
+  stroke-dasharray: 3 4;
+}
+.transfer .slope {
+  stroke: var(--signal);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+.transfer circle {
+  stroke: #121317;
+  stroke-width: 1.5;
+  fill: white;
+}
+.tuning .curves {
+  gap: 3px;
+  padding: 4px;
+  background: #202226;
+  border-radius: 12px;
+}
+.tuning .curves button {
+  justify-content: center;
+  flex: 1;
+  background: transparent;
+  border: 0;
+  font-size: 13px;
+  color: #b7b9bf;
+  padding: 8px 3px;
+  border-radius: 9px;
+}
+.tuning .curves button:hover { color: white; }
+.tuning .curves button[aria-pressed=true] {
+  background: #33363c;
+  color: var(--signal);
+}
+.response label { margin-top: 16px; }
+.response output { color: var(--signal); font-size: 13px; }
+.response input { accent-color: var(--signal); }
+.tune-cal small, .games > small { display: block; margin-top: 5px; }
+.tune-cal .offsets {
+  font: 12px/1.6 ui-monospace, monospace;
+  color: #c9cbd3;
+  display: flex;
+  gap: 5px 16px;
+  flex-wrap: wrap;
+  white-space: nowrap;
+  margin-top: 6px;
+}
+.tune-actions {
+  flex-wrap: wrap;
+  margin-top: 16px;
+}
+.tune-actions .restore { margin-right: auto; }
+.tune-note:not(:empty) { display: block; margin-top: 10px; color: var(--lime); }
+.tuning .games {
+  border-top: 1px solid var(--line);
+  padding-top: 20px;
+  margin-top: 20px;
+}
+.game-select, .game-new { margin-top: 12px; flex-wrap: wrap; }
+.tuning select, .tuning input[type=text] {
+  flex: 1 1 180px;
+  min-width: 0;
+  background: var(--bg);
+  max-width: 100%;
+}
+.measuring .measure { color: var(--lime); opacity: 1; }
+@media (max-width: 820px) {
+  .tune-pair { grid-template-columns: 1fr; }
+  .response { padding: 15px; }
+  .transfer svg { height: auto; max-height: 152px; }
+}
+@media (max-width: 480px) {
+  .tune-actions .restore, .tuning input[type=text], .tuning select { flex-basis: 100%; }
+  .tuning h3 { font-size: 14px; }
+  .response h3 output, .tuning .curves button { font-size: 12px; }
+}

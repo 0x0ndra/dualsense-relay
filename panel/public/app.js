@@ -238,6 +238,7 @@ function render(s) {
   radioPanel.render(s);
   pro2.render(s);
   layout.update(s);
+  padTuning.update(s);
   if (typeof padPreview !== "undefined") padPreview.update(s);
   $("error").hidden = true;
   $("host").classList.add("on");
@@ -581,10 +582,11 @@ async function poll() {
   polling = true;
   try {
     const version = layout.version,
+      tuningRevision = padTuning.revision,
       revision = livePanel.revision;
     let data = await request({ action: "status" });
     if (radioPanel.select(data)) data = await request({ action: "status" });
-    if (!saving && version === layout.version && revision === livePanel.revision) render(data);
+    if (!saving && version === layout.version && tuningRevision === padTuning.revision && revision === livePanel.revision) render(data);
   } catch (e) {
     $("host").classList.remove("on");
     $("error").hidden = false;
@@ -701,7 +703,7 @@ $("allow").onsubmit = (e) => {
 document.querySelector(".languages").addEventListener("click", (event) => {
   const button = event.target.closest("button");
   if (!button || button.lang === locale.lang) return;
-  if (saving || livePanel.pending || layout.pending || dirty || layout.editing) {
+  if (saving || livePanel.pending || layout.pending || dirty || layout.editing || padTuning.locked) {
     return toast(
       t("Finish editing before changing language.", "Před změnou jazyka dokonči úpravy."),
     );

@@ -97,6 +97,19 @@ void ds_source_profiles(DsControls *encoder, DsProfileParser parse) {
     controls = *encoder;
 }
 
+/* The first row is the original button CSV. A second row is optional. */
+static gboolean parse_tuning(const char *row, DsTuning *out) {
+    g_auto(GStrv) fields = g_strsplit(row, ",", -1);
+    uint8_t values[sizeof(DsTuning)];
+    if (g_strv_length(fields) != sizeof(values)) return FALSE;
+    for (unsigned i = 0; i < sizeof(values); ++i) {
+        guint64 value;
+        if (!g_ascii_string_to_unsigned(fields[i], 10, 0, 255, &value, NULL)) return FALSE;
+        values[i] = (uint8_t)value;
+    }
+    return ds_tuning(out, values, sizeof(values));
+}
+
 /* Once on admission, then only on a save for this pad. Preserve the running
  * encoder's motion integration, clocks and trigger hysteresis. */
 static void read_profile(void) {
@@ -104,9 +117,16 @@ static void read_profile(void) {
     g_autofree char *data = NULL;
     g_autoptr(GError) error = NULL;
     DsMap next = profile_base;
+    DsTuning tuning = {0};
     gsize length;
     if (g_file_get_contents(path, &data, &length, &error)) {
-        if (length != strlen(data) || !profile_parse(data, next.to)) return;
+        if (length != strlen(data)) return;
+        char *row = strchr(data, '\n');
+        if (row) {
+            *row++ = 0;
+            if (!parse_tuning(row, &tuning)) return;
+        }
+        if (!profile_parse(data, next.to)) return;
     } else if (!g_error_matches(error, G_FILE_ERROR, G_FILE_ERROR_NOENT)) return;
     if (!controls.mapped || memcmp(&next, &controls.map, sizeof(next))) {
         mute_since = 0;
@@ -118,15 +138,21 @@ static void read_profile(void) {
         profile_encoder->clicked = false;
         profile_encoder->map = next;
     }
+    controls.tuning = profile_encoder->tuning = tuning;
     /* Acknowledge the exact layout in the private, transient service directory.
      * The dashboard can distinguish an old process from a live update. */
     const char *runtime = g_getenv("RUNTIME_DIRECTORY");
     if (runtime) {
         g_autofree char *ack = g_build_filename(runtime, "profile", NULL);
-        char bytes[17 + DS_INPUTS];
+        char bytes[17 + DS_INPUTS + sizeof(tuning)];
         memcpy(bytes, source, 17);
         memcpy(bytes + 17, next.to, DS_INPUTS);
-        if (!g_file_set_contents(ack, bytes, sizeof(bytes), NULL))
+        gsize used = 17 + DS_INPUTS;
+        if (tuning.center[0]) {
+            memcpy(bytes + used, &tuning, sizeof(tuning));
+            used += sizeof(tuning);
+        }
+        if (!g_file_set_contents(ack, bytes, (gssize)used, NULL))
             log_event("profile_status_error", "Could not confirm layout");
     }
 }

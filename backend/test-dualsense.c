@@ -354,6 +354,24 @@ static void pad_profiles(void) {
             g_assert_cmpuint(encoder.map.to[10], ==, DS_B);
         }
     }
+    g_autofree char *custom = g_strconcat(swap, "\n132,128,128,128,130,128,128,5,10,1,2", NULL);
+    g_assert_true(g_file_set_contents(path, custom, -1, NULL));
+    save_gain(dir, "DS_RUMBLE=75\n");
+    g_assert_cmpuint(encoder.tuning.center[0], ==, 132);
+    g_assert_cmpuint(encoder.tuning.curve[1], ==, 2);
+    g_assert_cmpuint(encoder.map.to[10], ==, DS_A);
+    g_clear_pointer(&confirmed,g_free);
+    g_assert_true(g_file_get_contents(ack, &confirmed, &length, NULL));
+    g_assert_cmpmem(confirmed + 17 + DS_INPUTS, length - 17 - DS_INPUTS, &encoder.tuning, sizeof(DsTuning));
+    g_autofree char *invalid = g_strconcat(base, "\n132,128,128,128,130,128,128,5,10,1,3", NULL);
+    g_assert_true(g_file_set_contents(path, invalid, -1, NULL));
+    save_gain(dir, "DS_RUMBLE=75\n");
+    g_assert_cmpuint(encoder.map.to[10], ==, DS_A);
+    g_assert_cmpuint(encoder.tuning.curve[1], ==, 2);
+    g_assert_true(g_file_set_contents(path, base, -1, NULL));
+    save_gain(dir, "DS_RUMBLE=75\n");
+    g_assert_cmpuint(encoder.map.to[10], ==, DS_B);
+    g_assert_cmpuint(encoder.tuning.center[0], ==, 0);
     ds_source_close();
     g_assert_false(g_file_test(ack, G_FILE_TEST_EXISTS));
     if (old) g_setenv("RUNTIME_DIRECTORY",old,TRUE);

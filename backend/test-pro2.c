@@ -7,7 +7,60 @@ static const uint8_t layout[DS_INPUTS] = {
     28,1,2,3,4,5,6,7,8,9,10,11,12,13,19,15,16,17,18,29,30,20,21,22,23,24,25,26,27
 };
 
+static void tuning(void) {
+    Pro2 s;
+    uint8_t n[63], c[63], reference[63];
+    uint8_t t[] = {128,128,128,128,128,128,128,0,0,0,0};
+    DsInput in = {.extended=true, .sticks={144,121,160,119}, .buttons={8}};
+    assert(pro2_configure(&s, layout, DS_INPUTS, 8, 0));
+    pro2_input(&s, in, 0, reference, c);
+    assert(pro2_configure(&s, layout, DS_INPUTS, 8, 0));
+    assert(pro2_tune(&s, t, sizeof t));
+    pro2_input(&s, in, 0, n, c);
+    assert(!memcmp(reference, n, sizeof n));
+    for (unsigned i=0; i<sizeof t; ++i) {
+        uint8_t saved = t[i];
+        t[i] = 255;
+        assert(!pro2_tune(&s, t, sizeof t));
+        t[i] = saved;
+        assert(!memcmp(&s.controls.tuning, t, sizeof t));
+    }
+    assert(!pro2_tune(&s, t, sizeof t-1));
+    memcpy(t, in.sticks, 4);
+    t[4]=120; t[5]=136; t[6]=130;
+    in.motion[3]=-8; in.motion[4]=8; in.motion[5]=2;
+    assert(pro2_tune(&s,t,sizeof t));
+    s.bias[0]=5;
+    pro2_input(&s,in,1000,n,c);
+    uint8_t center[] = {0,8,128,0,8,128};
+    assert(!memcmp(n+5,center,6) && s.bias[0]==0);
+    for (unsigned i=54; i<60; ++i) assert(!c[i]);
+    assert(pro2_example(&s, 9, n, sizeof n) && !memcmp(n+5,center,6));
+    for (int curve=0; curve<3; ++curve) {
+        t[7]=12; t[8]=48; t[9]=curve;
+        assert(pro2_tune(&s,t,sizeof t));
+        unsigned previous=0;
+        for (int x=0; x<=255; ++x) {
+            in.sticks[0]=(uint8_t)x;
+            pro2_input(&s,in,2000,n,c);
+            unsigned value=n[5] | (n[6]&15u)<<8;
+            assert(value>=previous);
+            if (!x) assert(value==0);
+            if (x==255) assert(value==4095);
+            if (x>=135 && x<=153) assert(value==2048);
+            if (x==205) {
+                if (curve==0) assert(value>2850 && value<3150);
+                if (curve==1) assert(value<2650);
+                if (curve==2) assert(value>3350);
+            }
+            assert(!memcmp(n+8,center,3));
+            previous=value;
+        }
+    }
+}
+
 int main(void) {
+    tuning();
     Pro2 s;
     uint8_t n[63], c[63], map[DS_INPUTS];
     assert(pro2_size() == sizeof(s));

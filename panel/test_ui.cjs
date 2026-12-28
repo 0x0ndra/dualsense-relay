@@ -79,6 +79,23 @@ async function check(browser, lang, width) {
     }
     if (action === "pro2Sample")
       return route.fulfill({ json: { input: [0, 0, 16, 0, 8, 128, 0, 8, 128] } });
+    if (action === "pro2Calibrate")
+      return route.fulfill({ json: { calibration: [131, 127, 128, 128, 128, 126, 128] } });
+    if (action === "pro2Tune") {
+      const pad = state.players.find(p => state.pads[p.index] === mac);
+      const req = route.request().postDataJSON();
+      assert.equal(mac, "Second");
+      assert.deepEqual(req.base, pad.tuning);
+      assert.deepEqual(req.mapping, pad.mapping);
+      if (req.operation === "apply") pad.tuning = req.tuning;
+      else if (req.operation === "remember") pad.games[req.name] = pad.mapping.concat(pad.tuning.slice(7));
+      else if (req.operation === "load") {
+        pad.mapping = pad.games[req.name].slice(0, 29);
+        pad.tuning = pad.tuning.slice(0,7).concat(pad.games[req.name].slice(29));
+      } else if (req.operation === "delete") delete pad.games[req.name];
+      else throw Error("Unexpected operation");
+      return route.fulfill({ json: { ok: true } });
+    }
     if (action === "pro2Map") {
       if (state.route === "native") {
         const pad = state.players.find(p => state.pads[p.index] === mac);
@@ -279,6 +296,8 @@ async function check(browser, lang, width) {
     for (const pad of state.players) {
       pad.mapping = state.pro2.mapping.slice();
       pad.applied = true;
+      pad.tuning = [128,128,128,128,128,128,128,0,0,0,0];
+      pad.games = {};
     }
     state.players[0].mapping[10] = 10;
     state.players[0].buttonDelays = [1000, 2000, 3000, 5500];
@@ -351,6 +370,44 @@ async function check(browser, lang, width) {
     assert.equal(actions.length, mutations);
     await page.goto("https://relay.invalid/?slot=pi&view=2#settings");
     await page.locator(".pad-surface strong").first().getByText("GL").waitFor();
+    const tune = page.locator(".tuning");
+    const axes = await page.evaluate(() => {
+      const swapped = layout.defaults.slice();
+      for (let i=21; i<25; i++) [swapped[i], swapped[i+4]] = [swapped[i+4], swapped[i]];
+      return layout.translate([], padTuning.center([255,128,133,126], [128,128,133,126]), swapped).sticks;
+    });
+    assert.deepEqual(axes, [128,128,255,128]);
+    await tune.locator(".response").first().locator("button").nth(1).click();
+    await tune.locator(".response").last().locator("button").last().click();
+    await tune.locator(".response input").last().fill("11");
+    await tune.locator(".measure").click();
+    await tune.locator(".offsets").getByText(/L \+3/).waitFor();
+    await page.locator('[data-player="1"]').click();
+    assert.equal(await page.locator('[data-player="2"]').getAttribute("aria-pressed"), "true");
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth+1));
+    await tune.locator(".commit").click();
+    await page.waitForFunction(() => state.padProfile.tuning[0] === 131);
+    assert.deepEqual(state.players[1].tuning.slice(7), [0,11,1,2]);
+    assert.equal(state.players[0].tuning[0],128);
+    await tune.locator(".game-new input").fill("Split Fiction");
+    await tune.locator(".remember").click();
+    await tune.locator(".game-select select").waitFor();
+    if (process.env.TUNE_SHOTS && [320,390,1280].includes(width)) {
+      await page.evaluate(() => document.fonts.ready);
+      await page.locator("#toast").waitFor({state:"hidden", timeout: 6500});
+      const langNow = await page.locator("html").getAttribute("lang");
+      await tune.screenshot({path: path.join(process.env.TUNE_SHOTS, langNow+"-"+width+".png")});
+    }
+    await tune.locator(".restore").click();
+    await tune.locator(".commit").click();
+    await page.waitForFunction(() => state.padProfile.tuning[0] === 128);
+    await tune.locator(".load").click();
+    await page.waitForFunction(() => state.padProfile.tuning[8] === 11);
+    assert.equal(state.players[1].tuning[0],128);
+    await tune.locator(".remove").click();
+    await tune.locator(".remove").click();
+    await tune.locator(".game-select").waitFor({state:"hidden"});
+    assert.equal(Object.keys(state.players[1].games).length,0);
     await page.locator(".pad-options [data-edit-map]").click();
     await page.locator("#map.pro2 .layout-editor").waitFor();
     assert.equal(await page.locator(".layout-source select").inputValue(), "19");

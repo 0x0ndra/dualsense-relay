@@ -17,18 +17,37 @@ bool pro2_configure(Pro2 *state, const uint8_t *map, size_t size,
     return true;
 }
 
+bool pro2_tune(Pro2 *state, const uint8_t *values, size_t size) {
+    return state && ds_tuning(&state->controls.tuning, values, size);
+}
+
 static void le32(uint8_t *dst, uint32_t value) {
     for (int i = 0; i < 4; ++i) dst[i] = (uint8_t)(value >> (8*i));
 }
 
-static uint16_t axis(int delta, int positive, int deadzone) {
-    if (delta > -deadzone && delta < deadzone) return 2048;
-    return (uint16_t)(2048 + (delta > 0 ? delta * 2047 / positive : delta * 2048 / (255-positive)));
+/* Keep the legacy transfer function bit-for-bit when no overrides are set.
+ * A custom response rescales the usable travel after the dead zone. */
+static uint16_t axis(int delta, int positive, const Pro2 *s, unsigned side) {
+    const DsTuning *t = &s->controls.tuning;
+    int zone = t->zone[side] ? t->zone[side] : (int)s->deadzone;
+    int distance = delta < 0 ? -delta : delta;
+    int span = delta > 0 ? positive : 255 - positive;
+    int end = delta > 0 ? 2047 : 2048;
+    if (distance < zone) return 2048;
+    if (t->zone[side] || t->curve[side]) {
+        distance -= zone;
+        span -= zone;
+    }
+    int value = distance * end / span;
+    int bend = value * (end - value) / end;
+    if (t->curve[side] == 1) value -= bend;
+    if (t->curve[side] == 2) value += bend;
+    return (uint16_t)(delta > 0 ? 2048 + value : 2048 - value);
 }
 
-static void stick(uint8_t *p, const uint8_t *xy, int deadzone) {
-    uint16_t x = axis(xy[0]-128, 127, deadzone);
-    uint16_t y = axis(128-xy[1], 128, deadzone);
+static void stick(uint8_t *p, const uint8_t *xy, const Pro2 *s, unsigned side) {
+    uint16_t x = axis(xy[0]-128, 127, s, side);
+    uint16_t y = axis(128-xy[1], 128, s, side);
     p[0] = (uint8_t)x;
     p[1] = (uint8_t)((x >> 8) | (y << 4));
     p[2] = (uint8_t)(y >> 4);
@@ -106,6 +125,12 @@ static void orientation(Pro2 *s, uint8_t *p) {
  * Switch 1 frame to the Pro 2 frame: pitch, roll, yaw. Layout and scale follow
  * notsosaelin/PicoSwitch2 (Apache-2.0), verified there on a console. */
 static void motion30(Pro2 *s, const DsInput *in, uint32_t stamp, uint8_t *p) {
+    if (memcmp(s->last_gyro, s->controls.tuning.gyro, 3)) {
+        memcpy(s->last_gyro, s->controls.tuning.gyro, 3);
+        memset(s->bias, 0, sizeof(s->bias));
+        s->still = 0;
+        s->tracking = false;
+    }
     uint32_t dt = stamp - s->last_us; /* unsigned subtraction handles rollover */
     if (!s->tracking || dt > 100000) dt = 0;
     if (!s->tracking && !s->turn[0] && !s->turn[1] && !s->turn[2]) s->turn[3] = 1;
@@ -172,8 +197,8 @@ void pro2_native(Pro2 *s, const DsInput *in, uint32_t stamp, uint8_t n[63]) {
     n[3] = dpad | ((side & 1) << 4) | ((side & 4) << 3) |
            ((side & 16) << 2) | ((side & 64) << 1);
     n[4] = system;
-    stick(n + 5, in->sticks, s->deadzone);
-    stick(n + 8, in->sticks + 2, s->deadzone);
+    stick(n + 5, in->sticks, s, 0);
+    stick(n + 8, in->sticks + 2, s, 1);
     n[11] = 0x30;
     if (in->extended) {
         n[14] = 30;
@@ -233,6 +258,7 @@ bool pro2_example(Pro2 *state, unsigned source, uint8_t *out, size_t capacity) {
     probe.controls.clicked = false;
     probe.controls.pressed = 0;
     DsInput in = {.extended=true, .sticks={128,128,128,128}, .buttons={8,0,0}};
+    if (probe.controls.tuning.center[0]) memcpy(in.sticks, probe.controls.tuning.center, 4);
     static const uint8_t shoulders[] = {64,128,16,32,1,2,4,8};
     if (source == 0 || source == 19 || source == 20) {
         in.buttons[2] = 2;

@@ -48,7 +48,7 @@ const radioPanel = (() => {
         button.onclick = () => {
           const mac = latest.pads[latest.players[index].index];
           if (mac === selectedMac) return;
-          if (layout.pending || layout.editing)
+          if (layout.pending || layout.editing || padTuning.locked)
             return toast(t("Save or discard changes first.", "Nejdřív ulož nebo zruš změny."));
           selectedMac = mac;
           const url = new URL(location.href);
