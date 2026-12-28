@@ -28,6 +28,14 @@ Each pad starts with the existing Switch 2 Pro preview layout. Its first custom 
 
 An active backend confirms each new layout to the panel. When upgrading an already running game, reconnect each DualSense once to load the updated backend. Later edits take effect during play.
 
+## Input timing
+
+On a BT500 that can send a full report in one packet, the bridge waits for a free transmit buffer before building a report. A delayed send uses the newest sticks and motion. The bridge keeps up to four button transitions in order, discarding old transitions after 40 ms or on overflow. Controllers that require fragmented reports keep the original transfer path.
+
+The Overview graph follows the selected DualSense, even when it reconnects to a different BT500. It shows the last 64 button transitions sent successfully, from the Pi reading the input to the local Bluetooth socket accepting the packet. A 5 ms connection interval describes the radio schedule. Measuring a button press all the way to a visible response requires separate equipment.
+
+The offline `pro2-pacing` test replaces both radios with local sockets, stalls the sender and checks the newest stick sample, short taps, timer wakeup and failed writes.
+
 ## Verified and unverified
 
 Verified on a Switch 2 with BT500 adapters (RTL8761B): pairing, reconnection, two controllers at once, the 5 ms connection interval at about 178 reports per second, buttons, sticks, motion aiming, waking a sleeping console with PS, the player lights under the touchpad and vibration.

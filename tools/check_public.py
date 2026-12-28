@@ -27,6 +27,7 @@ TESTS = {
     "panel/test_panel.py",
     "panel/check_agent.py",
     "backend/test-dualsense.c",
+    "backend/test-pro2-pacing.c",
     "tools/check_public.py",
 }
 

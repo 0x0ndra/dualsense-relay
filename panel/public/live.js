@@ -36,7 +36,7 @@ const livePanel = (() => {
         text("rumble", value + " %");
         if (latest === value) latest = null;
       }
-      note.textContent = state.active && state.buttonDelays == null
+      note.textContent = state.active && state.route !== "native" && state.buttonDelays == null
         ? t("Saved. Reconnect for the update to take effect.", "Uloženo. Aktualizace se projeví po připojení ovladače.")
         : t("Saved automatically", "Automaticky uloženo") + " · " + gain.value + " %";
       toast(t("Vibration saved", "Vibrace uloženy") + " · " + gain.value + " %");
@@ -87,13 +87,15 @@ const livePanel = (() => {
   let previous;
   function render(s) {
     gain.disabled = false;
-    // The native service reports input timing only. Avoid showing stale Classic samples.
+    // Only the BT500 serving this pad can supply its button timings.
     panel.hidden = s.route === "native" && s.buttonDelays == null;
     const connected = s.padUp && s.consoleUp && s.active;
     const data = connected ? s.buttonDelays : null;
-    const key = JSON.stringify([connected, data]);
+    const key = JSON.stringify([s.player, connected, data]);
     if (previous === key) return;
     previous = key;
+    panel.querySelector("h2").textContent = t("Button latency on Pi", "Latence tlačítek na Pi") +
+      (s.player ? " · DualSense " + s.player : "");
     const n = data?.length || 0;
     count.textContent = n ? n + " / 64" : t("No samples", "Bez vzorků");
     const sorted = n ? [...data].sort((a, b) => a - b) : [];

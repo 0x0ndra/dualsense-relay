@@ -47,6 +47,10 @@ const relayControls = (() => {
   document.getElementById("devices").append(perf);
   const cells = perf.querySelectorAll("dd");
   function render(s) {
+    // The 4 ms shortcut and periodic button queue stats belong to Classic.
+    perf.hidden = s.route === "native";
+    form.elements.DS_FAST_BUTTONS.closest("label").parentElement.hidden = perf.hidden;
+    if (perf.hidden) return;
     const stats = s.active && s.consoleUp && s.padUp ? s.buttonWait : null;
     const fmt = (n) =>
       (n / 1000).toLocaleString(cs ? "cs-CZ" : "en-US", {

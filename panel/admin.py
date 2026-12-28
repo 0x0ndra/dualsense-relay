@@ -511,15 +511,21 @@ def pro2_status(jobs, result):
     if players:
         # Either BT500 can serve either pad. Match the private acknowledgement
         # by controller identity and exact layout, never by USB or view order.
-        confirmed = set()
+        confirmed = {}
         for slot in USB:
             with suppress(OSError):
-                confirmed.add(native.state(slot).with_name("profile").read_bytes())
+                confirmed[native.state(slot).with_name("profile").read_bytes()] = slot
         for player, meter in zip(players, (jobs.meter, jobs.other), strict=False):
             mac = result["pads"][player["index"]]
             layout = pro2.profile(radio, mac, shared)
             player["mapping"] = layout
-            player["applied"] = mac.encode("ascii") + bytes(layout) in confirmed
+            slot = confirmed.get(mac.encode("ascii") + bytes(layout))
+            player["applied"] = slot is not None
+            player["buttonDelays"] = (
+                button_delays(native.state(slot).with_name("buttons"))
+                if slot and result["consoleLinks"][slot] and player["connected"]
+                else None
+            )
             meter.preview.configure((layout, *options))
     else:
         jobs.meter.preview.configure((shared, *options))

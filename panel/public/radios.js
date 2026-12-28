@@ -30,8 +30,8 @@ const radioPanel = (() => {
     if (!s.players[index]) index = Math.max(0, s.players.findIndex(p => p.connected));
     const pad = s.players[index];
     selectedMac = s.pads[pad.index];
-    const { connected, battery, charging, gaps } = pad;
-    return { ...s, player: index + 1, padProfile: pad, padUp: connected, battery, charging, gaps };
+    const { connected, battery, charging, gaps, buttonDelays } = pad;
+    return { ...s, player: index + 1, padProfile: pad, padUp: connected, battery, charging, gaps, buttonDelays };
   }
   function showPlayers(s) {
     const label = t("Live controller view", "Živý náhled ovladače");

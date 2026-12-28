@@ -9,7 +9,7 @@
 
 typedef void (*DsSourceLog)(const char *event, const char *detail);
 typedef void (*DsSourceHook)(void);
-typedef void (*DsSourceInput)(const DsInput *input);
+typedef void (*DsSourceInput)(const DsInput *input, uint8_t extra, gint64 received_at);
 
 gboolean ds_source_configure(const char *mac, ProState *state, gint64 *release_at, DsSourceLog log);
 gboolean ds_source_enabled(void);
@@ -32,7 +32,7 @@ gboolean ds_source_motion_enabled(void);
 void ds_source_set_change_hook(DsSourceHook hook);
 void ds_source_feedback(const uint8_t *packet, size_t size);
 void ds_source_pulse(uint8_t low, uint8_t high);
-/* Unmapped input before the Classic layout is applied, and feedback in motor levels. */
+/* Routed input, including the three extra native targets, and feedback in motor levels. */
 void ds_source_set_input_hook(DsSourceInput hook);
 int ds_source_gain(void);
 void ds_source_levels(uint8_t low, uint8_t high);

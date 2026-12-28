@@ -618,6 +618,37 @@ static void timeline(void) {
     g_assert_cmpuint(h.us[6], ==, 7);
 }
 
+static void recent_buttons(void) {
+    DsTimeline h = {0};
+    DsPacer p = {.timeline=&h};
+    uint8_t down[3] = {0x28, 0, 16}, up[3] = {8}, frame[3] = {8};
+    ds_change(&p, down, false, 1000);
+    ds_change(&p, up, false, 3500);
+    ds_recent_buttons(&p, frame, 5000);
+    g_assert_cmpmem(frame, 3, down, 3);
+    /* Unsuccessful writes leave the tap at the head and record no time. */
+    ds_recent_buttons(&p, frame, 7000);
+    g_assert_cmpuint(h.sequence, ==, 0);
+    g_assert_cmpmem(frame, 3, down, 3);
+    ds_sent(&p, 7200);
+    g_assert_cmpuint(h.us[0], ==, 6200);
+    ds_recent_buttons(&p, frame, 11000);
+    g_assert_cmpmem(frame, 3, up, 3);
+    ds_sent(&p, 11300);
+    g_assert_cmpuint(h.us[1], ==, 7800);
+    ds_change(&p, down, false, 12000);
+    ds_change(&p, up, false, 52500);
+    ds_recent_buttons(&p, frame, 53000);
+    g_assert_cmpuint(p.count, ==, 1);
+    g_assert_cmpmem(frame, 3, up, 3);
+    memcpy(frame, down, 3);
+    ds_recent_buttons(&p, frame, 100000);
+    g_assert_cmpmem(frame, 3, down, 3);
+    g_assert_cmpuint(p.count, ==, 0);
+    g_assert_cmpuint(p.overflow, ==, 2);
+    g_assert_cmpuint(h.sequence, ==, 4);
+}
+
 static void button_priority(void) {
     DsPacer p={.fast_buttons=true};
     uint8_t buttons[3]={8};
@@ -670,6 +701,7 @@ int main(int argc, char **argv) {
     g_test_add_func("/ds/gestures",gestures);
     g_test_add_func("/ds/shortcuts",shortcuts);
     g_test_add_func("/ds/trigger-point",trigger_point);
+    g_test_add_func("/ds/recent-buttons",recent_buttons);
     g_test_add_func("/ds/button-priority",button_priority);
     g_test_add_func("/ds/timeline",timeline);
     g_test_add_func("/ds/pad-profiles",pad_profiles);

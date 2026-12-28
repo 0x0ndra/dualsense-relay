@@ -94,6 +94,7 @@ void ds_source_profiles(DsControls *encoder, DsProfileParser parse) {
     profile_encoder = encoder;
     profile_parse = parse;
     profile_base = encoder->map;
+    controls = *encoder;
 }
 
 /* Once on admission, then only on a save for this pad. Preserve the running
@@ -444,8 +445,8 @@ static gboolean process_input(const uint8_t *packet, size_t size) {
         invalid_reports++;
         return FALSE;
     }
-    if (on_input) on_input(&input);
-    if (enhanced || controls.mapped) ds_controls(&controls, &input);
+    uint8_t extra = (enhanced || controls.mapped) ? ds_route(&controls, &input) : 0;
+    if (on_input) on_input(&input, extra, received_at);
     if (enhanced && input.extended) {
         gint64 now = g_get_monotonic_time();
         if (!motion.valid) log_event("source_enhanced", source);
@@ -731,6 +732,7 @@ void ds_source_close(void) {
     ds_pacer.timeline = NULL;
     on_closed = NULL;
     drop();
+    on_input = NULL;
     profile_encoder = NULL;
     profile_parse = NULL;
     g_clear_pointer(&config_dir, g_free);

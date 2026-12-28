@@ -281,14 +281,23 @@ async function check(browser, lang, width) {
       pad.applied = true;
     }
     state.players[0].mapping[10] = 10;
+    state.players[0].buttonDelays = [1000, 2000, 3000, 5500];
+    state.players[1].buttonDelays = [4250, 8500, 12000];
     const mutations = actions.length;
     await page.goto("https://relay.invalid/?slot=pi");
     await page.locator('.hero [data-press="cross"].lit').waitFor();
     assert.equal(await page.locator("#rate").innerText(), "400 Hz");
+    assert.equal(await page.locator(".timing-bars i").count(), 4);
+    assert.match(await page.locator(".timing dd").first().innerText(), /2[,.]50 ms/);
+    assert.match(await page.locator(".timing h2").innerText(), /DualSense 1/);
     await page.locator('[data-player="2"]').click();
     await page.locator('.hero [data-press="circle"].lit').waitFor();
     assert.equal(await page.locator('.hero [data-press="cross"].lit').count(), 0);
     assert.equal(await page.locator("#rate").innerText(), "250 Hz");
+    assert.equal(await page.locator(".timing-bars i").count(), 3);
+    assert.match(await page.locator(".timing dd").first().innerText(), /8[,.]50 ms/);
+    assert.match(await page.locator(".timing dd").nth(1).innerText(), /12[,.]00 ms/);
+    assert.match(await page.locator(".timing h2").innerText(), /DualSense 2/);
     assert.match(await page.locator("#battery").innerText(), /60/);
     assert.match(await page.locator("#consoleHint").innerText(), /2 × Switch 2 Pro/);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));

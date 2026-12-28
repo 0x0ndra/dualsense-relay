@@ -26,4 +26,5 @@ typedef struct {
 
 void ds_change(DsPacer *p, const uint8_t *buttons, bool moved, int64_t now);
 bool ds_due(const DsPacer *p, int64_t now, int64_t interval, int64_t minimum);
+void ds_recent_buttons(DsPacer *p, uint8_t latest[3], int64_t now);
 void ds_sent(DsPacer *p, int64_t now);

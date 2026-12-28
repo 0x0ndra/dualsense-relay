@@ -5,6 +5,7 @@
 /* DualSense on a kernel-managed Classic adapter feeding a native Switch 2 Pro link. */
 gboolean pro2_link_open(const char *adapter, const char *mac, ProState *state, gint64 *release,
                         DsSourceLog log, DsSourceHook ready, DsSourceHook closed);
+void pro2_link_idle(void);
 void pro2_link_poll(gint64 now);
 /* False until the pad has sent input. Features are the console's enabled feature bits. */
 gboolean pro2_link_report(uint8_t features, gint64 now, uint8_t out[PRO2_REPORT_SIZE]);

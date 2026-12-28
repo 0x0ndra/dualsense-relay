@@ -12,10 +12,10 @@ index 047b19f..ceb3c80 100644
  executable('pcble2gamepad-joycon2-backend',
    ['src/jc2-backend.c', 'poc/control.c', 'src/ipc.c'],
 diff --git a/poc/meson.build b/poc/meson.build
-index 78b84eb..30b5b05 100644
+index 78b84eb..33163ae 100644
 --- a/poc/meson.build
 +++ b/poc/meson.build
-@@ -2,5 +2,30 @@ project('pcble2gamepad-pro-poc', 'c', default_options: ['c_std=c11', 'warning_le
+@@ -2,5 +2,35 @@ project('pcble2gamepad-pro-poc', 'c', default_options: ['c_std=c11', 'warning_le
  gio = dependency('gio-unix-2.0')
  bt = dependency('bluez')
  json = dependency('json-glib-1.0')
@@ -47,6 +47,11 @@ index 78b84eb..30b5b05 100644
 +  ['test-pro2-ble.c', '../src/jc2.c', 'pro2-ble.c', 'pro2-crypt.c', 'pro2-link.c', 'pro2.c',
 +   'ds-wire.c', 'ds-pacer.c', 'ds-source.c', 'link-tune.c'],
 +  c_args: ['-UNDEBUG'], dependencies: [gio, bt]))
++
++test('pro2-pacing', executable('test-pro2-pacing',
++  ['test-pro2-pacing.c', '../src/jc2.c', 'control.c', '../src/ipc.c', 'pro2-ble.c',
++   'pro2-crypt.c', 'pro2.c', 'ds-wire.c', 'ds-pacer.c', 'ds-source.c', 'link-tune.c'],
++  c_args: ['-UNDEBUG'], dependencies: [gio, bt, json]))
 diff --git a/poc/pro-controller.c b/poc/pro-controller.c
 index c2da0d1..0d0b9b4 100644
 --- a/poc/pro-controller.c
@@ -554,7 +559,7 @@ index 40decf0..b5e0b1b 100755
      backend_options+=(
          --body-color "$body_color"
 diff --git a/src/jc2-backend.c b/src/jc2-backend.c
-index 42ce86e..4c3ff33 100644
+index 42ce86e..778ed04 100644
 --- a/src/jc2-backend.c
 +++ b/src/jc2-backend.c
 @@ -13,6 +13,8 @@
@@ -578,12 +583,14 @@ index 42ce86e..4c3ff33 100644
      GQueue tx;
      int command_credits;
      GQueue commands;
-@@ -63,10 +66,15 @@ typedef struct {
+@@ -63,10 +66,17 @@ typedef struct {
      gint64 release_at;
      GMainLoop *loop;
      gboolean mtu_warned;
 -    unsigned reports_sent, completed;
 +    unsigned reports_sent, completed, rumbles;
++    guint report_timer;
++    gboolean input_waiting;
      int wheel_reports, wheel_direction;
 +    const char *source, *source_adapter;
 +    uint8_t lights;
@@ -595,7 +602,7 @@ index 42ce86e..4c3ff33 100644
  static void logf_event(Backend *b, const char *event, const char *format, ...) G_GNUC_PRINTF(3, 4);
  static void logf_event(Backend *b, const char *event, const char *format, ...)
  {
-@@ -77,7 +85,7 @@ static void logf_event(Backend *b, const char *event, const char *format, ...)
+@@ -77,7 +87,7 @@ static void logf_event(Backend *b, const char *event, const char *format, ...)
      GDateTime *now = g_date_time_new_now_utc();
      char *timestamp = g_date_time_format_iso8601(now);
      g_print("%s [JC2-%s hci%d] %s %s\n", timestamp,
@@ -604,7 +611,7 @@ index 42ce86e..4c3ff33 100644
      g_free(timestamp);
      g_date_time_unref(now);
      if (b->control)
-@@ -222,7 +230,10 @@ static void l2cap_send(Backend *b, uint16_t cid, const uint8_t *data, size_t len
+@@ -222,7 +232,10 @@ static void l2cap_send(Backend *b, uint16_t cid, const uint8_t *data, size_t len
      memcpy(frame + 4, data, length);
      size_t total = 4 + length, offset = 0;
      while (offset < total) {
@@ -616,7 +623,7 @@ index 42ce86e..4c3ff33 100644
          uint8_t packet[5 + 1024];
          uint16_t flags = offset == 0 ? 0x0000 : 0x1000; /* first / continuation */
          packet[0] = HCI_ACLDATA_PKT;
-@@ -270,6 +281,18 @@ static void save_key(Backend *b)
+@@ -270,6 +283,18 @@ static void save_key(Backend *b)
      logf_event(b, "pairing_saved", "path=%s", b->key_path);
  }
  
@@ -635,7 +642,7 @@ index 42ce86e..4c3ff33 100644
  /* ---------- Advertising ---------- */
  
  static void start_advertising(Backend *b, gboolean synchronous)
-@@ -284,6 +307,8 @@ static void start_advertising(Backend *b, gboolean synchronous)
+@@ -284,6 +309,8 @@ static void start_advertising(Backend *b, gboolean synchronous)
      data[0] = 31;
      gboolean host = b->reconnect && b->stored;
      jc2_advertising_data(b->side, host ? b->stored_peer : NULL, data + 1);
@@ -644,7 +651,7 @@ index 42ce86e..4c3ff33 100644
      uint8_t enable = 1;
      if (synchronous) {
          sync_simple(b, OGF_LE_CTL, OCF_LE_SET_ADVERTISING_PARAMETERS, params, sizeof(params));
-@@ -301,7 +326,60 @@ static void start_advertising(Backend *b, gboolean synchronous)
+@@ -301,7 +328,60 @@ static void start_advertising(Backend *b, gboolean synchronous)
          hex = next;
      }
      logf_event(b, "advertising", "side=%s mode=%s data=%s",
@@ -706,7 +713,7 @@ index 42ce86e..4c3ff33 100644
  }
  
  /* ---------- Link events ---------- */
-@@ -327,6 +405,8 @@ static void connection_complete(Backend *b, uint8_t status, uint16_t handle, uin
+@@ -327,6 +407,8 @@ static void connection_complete(Backend *b, uint8_t status, uint16_t handle, uin
          return;
      }
      b->connected = TRUE;
@@ -715,17 +722,19 @@ index 42ce86e..4c3ff33 100644
      b->handle = handle;
      b->peer_type = peer_type;
      memcpy(b->peer, peer, 6);
-@@ -353,6 +433,9 @@ static void disconnected(Backend *b, uint16_t handle, uint8_t reason)
+@@ -353,6 +435,11 @@ static void disconnected(Backend *b, uint16_t handle, uint8_t reason)
      b->connected = FALSE;
      b->session.streaming = FALSE;
      g_queue_clear_full(&b->tx, (GDestroyNotify)g_bytes_unref);
 +    b->acl_credits = b->acl_total;
 +    b->le_tx = 0;
++    b->input_waiting = FALSE;
++    if (b->source) pro2_link_idle();
 +    mark_console(FALSE);
      logf_event(b, "disconnected", "reason=0x%02x", reason);
      update_control(b);
      start_advertising(b, FALSE);
-@@ -416,8 +499,10 @@ static void handle_le_meta(Backend *b, const uint8_t *p, size_t length)
+@@ -416,8 +503,10 @@ static void handle_le_meta(Backend *b, const uint8_t *p, size_t length)
              remote_parameter_request(b, p);
          break;
      case 0x07:
@@ -737,7 +746,7 @@ index 42ce86e..4c3ff33 100644
          break;
      case 0x0c:
          if (length >= 5)
-@@ -436,10 +521,12 @@ static void log_att(Backend *b, const char *direction, const uint8_t *pdu, size_
+@@ -436,10 +525,12 @@ static void log_att(Backend *b, const char *direction, const uint8_t *pdu, size_
      if (!b->verbose)
          return;
      /* Pairing key material (command 0x15) is never logged. */
@@ -753,7 +762,7 @@ index 42ce86e..4c3ff33 100644
      for (size_t i = 0; i < shown; i++)
          g_string_append_printf(s, "%02x", pdu[i]);
      if (shown < length)
-@@ -452,8 +539,9 @@ static void handle_att(Backend *b, const uint8_t *pdu, size_t length)
+@@ -452,8 +543,9 @@ static void handle_att(Backend *b, const uint8_t *pdu, size_t length)
  {
      uint8_t rsp[JC2_ATT_MAX];
      log_att(b, "rx", pdu, length);
@@ -765,7 +774,7 @@ index 42ce86e..4c3ff33 100644
          logf_event(b, "nintendo_command", "cmd=0x%02x sub=0x%02x", f[0], f[3]);
      }
      size_t n = jc2_att_request(&b->session, pdu, length, rsp, sizeof(rsp));
-@@ -481,6 +569,14 @@ static void handle_att(Backend *b, const uint8_t *pdu, size_t length)
+@@ -481,6 +573,14 @@ static void handle_att(Backend *b, const uint8_t *pdu, size_t length)
          break;
      }
      b->session.last_event = JC2_EVENT_NONE;
@@ -780,7 +789,21 @@ index 42ce86e..4c3ff33 100644
      if (pdu[0] == 0x02)
          logf_event(b, "mtu", "client=%u effective=%u", get16(pdu + 1), b->session.mtu);
      update_control(b);
-@@ -658,6 +754,10 @@ static gboolean report_tick(gpointer data)
+@@ -575,6 +675,13 @@ static void handle_event(Backend *b, const uint8_t *packet, size_t length)
+             b->acl_credits += get16(p + 1 + 4 * i + 2);
+         }
+         flush_acl(b);
++        /* Wake the original timer instead of queuing an old stick sample
++         * or running a second periodic sender. Control traffic goes first. */
++        if (b->input_waiting && b->acl_credits > 0 && g_queue_is_empty(&b->tx)) {
++            GSource *timer = g_main_context_find_source_by_id(NULL, b->report_timer);
++            if (timer) g_source_set_ready_time(timer, 0);
++            b->input_waiting = FALSE;
++        }
+         break;
+     case EVT_ENCRYPT_CHANGE:
+         if (n >= 4) {
+@@ -658,6 +765,10 @@ static gboolean report_tick(gpointer data)
  {
      Backend *b = data;
      gint64 now = g_get_monotonic_time();
@@ -791,7 +814,27 @@ index 42ce86e..4c3ff33 100644
      if (b->control && pro_control_expired(b->control)) {
          logf_event(b, "control", "desktop client stopped responding; exiting");
          g_main_loop_quit(b->loop);
-@@ -678,16 +778,27 @@ static gboolean report_tick(gpointer data)
+@@ -670,25 +781,52 @@ static gboolean report_tick(gpointer data)
+         memcpy(b->state.sticks, pro_neutral, sizeof(pro_neutral));
+         b->release_at = 0;
+     }
+-    if (!b->connected || !b->session.streaming || g_queue_get_length(&b->tx) >= TX_QUEUE_LIMIT)
++    if (!b->connected || !b->session.streaming) {
++        b->input_waiting = FALSE;
++        if (b->source) pro2_link_idle();
++        return G_SOURCE_CONTINUE;
++    }
++    /* For a one-packet input we can wait for credit before encoding.
++     * Keep the original fragment queue for small-MTU controllers. */
++    size_t limit = b->whole_frames ? MAX(b->acl_mtu, b->le_tx) : b->acl_mtu;
++    gboolean paced = b->source && limit >= 4 + 3 + JC2_REPORT_SIZE;
++    b->input_waiting = paced && (b->acl_credits <= 0 || !g_queue_is_empty(&b->tx));
++    if (b->input_waiting || g_queue_get_length(&b->tx) >= TX_QUEUE_LIMIT)
+         return G_SOURCE_CONTINUE;
++    if (b->source && !paced) pro2_link_idle();
+     if (b->session.mtu < 3 + JC2_REPORT_SIZE) {
+         if (!b->mtu_warned)
+             logf_event(b, "input", "ATT MTU %u is too small for input reports", b->session.mtu);
          b->mtu_warned = TRUE;
          return G_SOURCE_CONTINUE;
      }
@@ -823,10 +866,16 @@ index 42ce86e..4c3ff33 100644
 +        apply_mouse(b, &input);
 +        jc2_build_report(&b->session, &input, pdu + 3);
 +    }
++    unsigned before = b->tx_packets;
      l2cap_send(b, 0x0004, pdu, sizeof(pdu));
++    if (paced) {
++        if (b->tx_packets == before) return G_SOURCE_CONTINUE;
++        ds_sent(&ds_pacer, g_get_monotonic_time());
++    }
      b->reports_sent++;
      return G_SOURCE_CONTINUE;
-@@ -697,9 +808,9 @@ static gboolean status_tick(gpointer data)
+ }
+@@ -697,9 +835,9 @@ static gboolean status_tick(gpointer data)
  {
      Backend *b = data;
      if (b->connected)
@@ -838,7 +887,7 @@ index 42ce86e..4c3ff33 100644
      return G_SOURCE_CONTINUE;
  }
  
-@@ -784,6 +895,10 @@ static gboolean controller_setup(Backend *b)
+@@ -784,6 +922,10 @@ static gboolean controller_setup(Backend *b)
      put16(data_length, 251);
      put16(data_length + 2, 2120);
      sync_simple(b, OGF_LE_CTL, 0x0024, data_length, sizeof(data_length));
@@ -849,7 +898,7 @@ index 42ce86e..4c3ff33 100644
      b->command_credits = 1;
      g_autofree char *local = address_text(b->local);
      logf_event(b, "controller_ready", "address=%s acl_mtu=%u acl_buffers=%d", local,
-@@ -820,8 +935,9 @@ static gboolean quit(gpointer data)
+@@ -820,8 +962,9 @@ static gboolean quit(gpointer data)
  
  static void usage(void)
  {
@@ -861,7 +910,7 @@ index 42ce86e..4c3ff33 100644
  }
  
  int main(int argc, char **argv)
-@@ -838,14 +954,18 @@ int main(int argc, char **argv)
+@@ -838,14 +981,18 @@ int main(int argc, char **argv)
          else if (!strcmp(argv[i], "--verbose")) b.verbose = TRUE;
          else if (!strcmp(argv[i], "--vertical")) b.vertical = TRUE;
          else if (!strcmp(argv[i], "--socket") && i + 1 < argc) socket_name = argv[++i];
@@ -882,7 +931,7 @@ index 42ce86e..4c3ff33 100644
      b.device_id = resolve_adapter(adapter);
      if (b.device_id < 0) {
          g_printerr("Cannot resolve Bluetooth adapter %s\n", adapter);
-@@ -869,7 +989,8 @@ int main(int argc, char **argv)
+@@ -869,7 +1016,8 @@ int main(int argc, char **argv)
      g_queue_init(&b.tx);
      g_queue_init(&b.commands);
      b.loop = g_main_loop_new(NULL, FALSE);
@@ -892,7 +941,7 @@ index 42ce86e..4c3ff33 100644
      memcpy(b.state.sticks, pro_neutral, sizeof(pro_neutral));
      if (owner >= 0) {
          g_autoptr(GError) error = NULL;
-@@ -882,28 +1003,37 @@ int main(int argc, char **argv)
+@@ -882,28 +1030,37 @@ int main(int argc, char **argv)
          }
      }
      int result = 1;
@@ -921,7 +970,7 @@ index 42ce86e..4c3ff33 100644
      update_control(&b);
      g_unix_fd_add(b.fd, G_IO_IN | G_IO_ERR | G_IO_HUP, on_hci, &b);
 -    g_timeout_add(REPORT_INTERVAL_MS, report_tick, &b);
-+    g_timeout_add(b.side == JC2_PRO ? 5 : REPORT_INTERVAL_MS, report_tick, &b);
++    b.report_timer = g_timeout_add(b.side == JC2_PRO ? 5 : REPORT_INTERVAL_MS, report_tick, &b);
      g_timeout_add_seconds(3, status_tick, &b);
      g_unix_signal_add(SIGINT, quit, &b);
      g_unix_signal_add(SIGTERM, quit, &b);

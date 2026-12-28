@@ -1,6 +1,7 @@
 """Simulate hardware changes without reading host state or opening HCI sockets."""
 
 import os
+import struct
 import subprocess as sp
 import unittest
 from contextlib import ExitStack
@@ -362,7 +363,16 @@ class Radios(unittest.TestCase):
             ack = native.state("usb1").with_name("profile")
             ack.parent.mkdir()
             ack.write_bytes(DS.encode() + bytes(layout))
+            native.state("usb1").touch()
+            ack.with_name("buttons").write_bytes(
+                struct.pack("=65I", 4, 1500, 2050, *([0] * 62))
+            )
             status = dispatch(action="status")
+            self.assertEqual(
+                [p["buttonDelays"] for p in status["players"]], [None, [1500, 2050]]
+            )
+            native.state("usb1").unlink()
+            self.assertIsNone(dispatch(action="status")["players"][1]["buttonDelays"])
             self.assertEqual(
                 [p["mapping"] for p in status["players"]], [shared, layout]
             )

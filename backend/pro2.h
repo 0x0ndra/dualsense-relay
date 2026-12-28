@@ -18,6 +18,9 @@ typedef struct {
 /* Input is consumed by value. Classic and preview never share a mutable map. */
 bool pro2_configure(Pro2 *state, const uint8_t *map, size_t size,
                     unsigned deadzone, unsigned threshold);
+/* Already routed inputs. The high bits of buttons[2] carry GL, GR and C. */
+void pro2_native(Pro2 *state, const DsInput *input, uint32_t timestamp_us,
+                 uint8_t native[PRO2_REPORT_SIZE]);
 void pro2_input(Pro2 *state, DsInput in, uint32_t timestamp_us,
                 uint8_t native[PRO2_REPORT_SIZE], uint8_t common[PRO2_REPORT_SIZE]);
 

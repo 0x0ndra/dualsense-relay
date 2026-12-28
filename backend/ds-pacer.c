@@ -24,6 +24,19 @@ bool ds_due(const DsPacer *p, int64_t now, int64_t interval, int64_t minimum) {
     return now - p->sent_at >= interval;
 }
 
+/* A sustained stall must not replay old commands when the radio recovers.
+ * Retain a fresh suffix, leaving the current state intact if all taps expired. */
+void ds_recent_buttons(DsPacer *p, uint8_t latest[3], int64_t now) {
+    unsigned stale = 0;
+    while (stale < p->count && now - p->edges[stale].at > 40000) ++stale;
+    if (stale) {
+        p->overflow += stale;
+        p->count -= stale;
+        memmove(p->edges, p->edges + stale, p->count * sizeof(p->edges[0]));
+    }
+    if (p->count) memcpy(latest, p->edges[0].buttons, 3);
+}
+
 void ds_sent(DsPacer *p, int64_t now) {
     int64_t start = p->stick_at;
     if (p->count) {

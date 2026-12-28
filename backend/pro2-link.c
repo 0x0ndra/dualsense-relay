@@ -46,9 +46,20 @@ void pro2_link_scale(uint8_t p[3], const uint16_t x[3], const uint16_t y[3]) {
     p[2] = (uint8_t)(b >> 4);
 }
 
-static void input(const DsInput *in) {
-    latest = *in;
+/* Only buttons need history. Preserve taps even if two HID reports arrive
+ * in one dispatch. Motion and sticks always come from the newest sample. */
+static void input(const DsInput *in, uint8_t extra, gint64 received_at) {
+    DsInput next = *in;
+    next.buttons[2] |= extra;
+    if (live && ds_pacer.sent_at && memcmp(latest.buttons, next.buttons, 3))
+        ds_change(&ds_pacer, next.buttons, false, received_at);
+    latest = next;
     live = TRUE;
+}
+
+void pro2_link_idle(void) {
+    ds_pacer.count = 0;
+    ds_pacer.sent_at = 0;
 }
 
 static void closed(void) {
@@ -116,9 +127,10 @@ gboolean pro2_link_open(const char *adapter, const char *mac, ProState *controll
 void pro2_link_poll(gint64 now) { ds_source_update(now); }
 
 gboolean pro2_link_report(uint8_t features, gint64 now, uint8_t out[PRO2_REPORT_SIZE]) {
-    uint8_t common[PRO2_REPORT_SIZE];
     if (!live) return FALSE;
-    pro2_input(&encoder, latest, (uint32_t)now, out, common);
+    DsInput frame = latest;
+    ds_recent_buttons(&ds_pacer, frame.buttons, now);
+    pro2_native(&encoder, &frame, (uint32_t)now, out);
     if (!(features & 4) || !motion || !ds_source_motion_enabled()) {
         memset(out + 14, 0, 31);
         if (features & 4) out[14] = 0x28;

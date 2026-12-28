@@ -158,32 +158,39 @@ bool pro2_rumble(const uint8_t *data, size_t size, unsigned gain, DsEffects *out
     return true;
 }
 
-void pro2_input(Pro2 *s, DsInput in, uint32_t stamp, uint8_t n[63], uint8_t c[63]) {
-    uint8_t extra = ds_route(&s->controls, &in);
-    uint8_t face = in.buttons[0] >> 4, side = in.buttons[1], system = in.buttons[2];
+void pro2_native(Pro2 *s, const DsInput *in, uint32_t stamp, uint8_t n[63]) {
+    uint8_t face = in->buttons[0] >> 4, side = in->buttons[1], system = in->buttons[2];
     static const uint8_t hat[9] = {8,10,2,3,1,5,4,12,0};
-    uint8_t dpad = hat[in.buttons[0] & 15]; /* ds_route normalizes hat to 0..8 */
+    uint8_t dpad = hat[in->buttons[0] & 15]; /* ds_route normalizes hat to 0..8 */
     memset(n, 0, PRO2_REPORT_SIZE);
-    memset(c, 0, PRO2_REPORT_SIZE);
-    n[0] = (uint8_t)s->count;
-    le32(c, s->count++);
-    unsigned bars = in.battery >> 5;
+    n[0] = (uint8_t)s->count++;
+    unsigned bars = in->battery >> 5;
     n[1] = (uint8_t)((bars > 4 ? 9 : (bars * 9 + 2)/4) << 2);
-    if (in.battery & 16) n[1] |= 3;
+    if (in->battery & 16) n[1] |= 3;
     n[2] = ((face & 1) << 2) | ((face & 6) >> 1) | (face & 8) |
            ((side & 2) << 3) | ((side & 8) << 2) | ((side & 32) << 1) | (side & 128);
     n[3] = dpad | ((side & 1) << 4) | ((side & 4) << 3) |
            ((side & 16) << 2) | ((side & 64) << 1);
-    n[4] = (system & 3) | extra;
-    stick(n + 5, in.sticks, s->deadzone);
-    stick(n + 8, in.sticks + 2, s->deadzone);
+    n[4] = system;
+    stick(n + 5, in->sticks, s->deadzone);
+    stick(n + 8, in->sticks + 2, s->deadzone);
     n[11] = 0x30;
-    if (in.extended) {
+    if (in->extended) {
         n[14] = 30;
-        motion30(s, &in, stamp, n + 15);
+        motion30(s, in, stamp, n + 15);
     } else {
         s->tracking = false;
     }
+}
+
+void pro2_input(Pro2 *s, DsInput in, uint32_t stamp, uint8_t n[63], uint8_t c[63]) {
+    uint8_t extra = ds_route(&s->controls, &in);
+    in.buttons[2] |= extra;
+    memset(c, 0, PRO2_REPORT_SIZE);
+    le32(c, s->count);
+    pro2_native(s, &in, stamp, n);
+    uint8_t face = in.buttons[0] >> 4, side = in.buttons[1], system = in.buttons[2];
+    uint8_t dpad = n[3] & 15;
     c[4] = (face & 1) | ((face & 8) >> 2) | ((face & 6) << 1) |
            ((side & 2) << 5) | ((side & 8) << 4);
     c[5] = ((side >> 4) & 3) | ((side & 128) >> 5) | ((side & 64) >> 3) |
