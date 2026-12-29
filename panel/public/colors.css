@@ -23,6 +23,8 @@
 }
 .colors output { font-size: 13px; font-weight: 500; color: #d7dbe2; }
 .color-options > small { display: block; color: var(--muted); line-height: 1.5; margin-top: 14px; }
+.colors .identify { margin-top: 12px; font-size: 13px; padding: 8px 13px; min-height: 40px; }
+.identify:not(:disabled) svg { color: var(--lime); }
 .color-preview {
   position: relative;
   isolation: isolate;

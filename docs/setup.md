@@ -1,6 +1,6 @@
 # Installation and first pairing
 
-Start with the [build steps](../README.md#get-started). Use a dedicated Raspberry Pi 5 running 64-bit Debian Bookworm or Raspberry Pi OS Bookworm with systemd. The integrated adapter must be powered and appear as `hci0`. Keep a wired keyboard or SSH session available during setup.
+After [guided setup](../README.md#guided-setup), skip to [pairing](#3-pair-in-the-dashboard). For manual setup start with the [build steps](../README.md#manual-build). Use a dedicated Raspberry Pi 5 running 64-bit Debian Bookworm or Raspberry Pi OS Bookworm with systemd. The integrated adapter must be powered and appear as `hci0`. Keep a wired keyboard or SSH session available during setup.
 
 ## 1. Check the host
 
@@ -54,6 +54,15 @@ sudo systemctl enable switch-pad.service
 In Czech the same actions are **Zařízení → Ovladače → Přidat → Začít hledat** and **Zařízení → Konzole → Spárovat → Spustit párování**. To cancel either operation while waiting, use **Cancel pairing** or **Zrušit párování**. Closing the tab alone does not cancel the operation.
 
 You can now close the panel. **Pause** stops the game process and persists across reboots. The Bluetooth compatibility service stays active while paused. Use the recovery steps below to release the radio.
+
+## Add Relay to your Home Screen
+
+Connect the phone to Tailscale. If it is a second device, open **Settings → Additional devices** on the original admin device and allow the phone’s Tailscale IPv4. This grants full bridge control. Open your private dashboard URL on the phone.
+
+- **iPhone** — in Safari choose **Share → Add to Home Screen**, enable **Open as Web App** when offered, then tap **Add**. [Apple’s instructions](https://support.apple.com/guide/iphone/turn-a-website-into-an-app-iph42ab2f3a7/ios).
+- **Android or desktop** — choose **Settings → Install Relay → Install** when available, or use the browser’s install menu.
+
+Relay needs a live connection to the Pi. An offline launch offers a retry link. The service worker never stores dashboard content or queues API calls. Removing the icon does not revoke access. Remove the phone’s address in **Additional devices** to revoke it.
 
 ## Optional ASUS USB-BT500
 

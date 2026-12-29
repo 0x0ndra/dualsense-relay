@@ -4,6 +4,7 @@
 #include <string.h>
 #include <glib/gstdio.h>
 #include <sys/socket.h>
+#include <sys/un.h>
 #include <unistd.h>
 
 /* Synthetic Bluetooth report with CRC independently calculated with zlib. */
@@ -319,6 +320,14 @@ static gboolean parse_profile(const char *text, uint8_t out[DS_INPUTS]) {
     return TRUE;
 }
 
+static void check_identify(int fd, const char *address, char expected) {
+    g_assert_cmpint(send(fd, address, strlen(address), 0), ==, (int)strlen(address));
+    while (g_main_context_pending(NULL)) g_main_context_iteration(NULL, FALSE);
+    char reply;
+    g_assert_cmpint(recv(fd, &reply, 1, MSG_DONTWAIT), ==, 1);
+    g_assert_cmpint(reply, ==, expected);
+}
+
 static void pad_profiles(void) {
     const char *first = "01:02:03:04:05:06", *second = "10:11:12:13:14:15";
     const char *swap = "0,1,2,3,4,5,6,7,8,10,9,11,12,13,19,15,16,17,18,1,2,20,21,22,23,24,25,26,27";
@@ -423,7 +432,30 @@ static void pad_profiles(void) {
     g_assert_true(g_file_get_contents(trigger, &mode, &length, NULL));
     g_assert_cmpuint(length, ==, 18);
     g_assert_cmpuint(mode[17], ==, DS_CLICK);
+    g_autofree char *socket_path = g_build_filename(dir, "identify", NULL);
+    struct sockaddr_un target = {.sun_family=AF_UNIX};
+    int client = socket(AF_UNIX, SOCK_DGRAM, 0);
+    g_assert_cmpint(client, >=, 0);
+    g_assert_cmpint(bind(client, (struct sockaddr *)&target, sizeof(sa_family_t)), ==, 0);
+    g_strlcpy(target.sun_path, socket_path, sizeof(target.sun_path));
+    g_assert_cmpint(connect(client, (struct sockaddr *)&target, sizeof(target)), ==, 0);
+    check_identify(client, second, '0'); /* vibration disabled */
+    state.vibration = true;
+    check_identify(client, first, '0');
+    check_identify(client, "bad", '0');
+    check_identify(client, second, '1');
+    check_identify(client, second, '0'); /* cooldown */
+    ds_source_levels(12, 8);
+    ds_source_update(g_get_monotonic_time()+150000);
+    g_assert_cmpint(recv(data[1],frame,79,MSG_DONTWAIT), ==, 79);
+    g_assert_cmpuint(frame[6], ==, 75);
+    g_assert_cmpuint(frame[7], ==, 82);
+    ds_source_update(g_get_monotonic_time()+300000);
+    g_assert_cmpint(recv(data[1],frame,79,MSG_DONTWAIT), ==, 79);
+    g_assert_cmpuint(frame[6]+frame[7], ==, 0);
+    close(client);
     ds_source_close();
+    g_assert_false(g_file_test(socket_path, G_FILE_TEST_EXISTS));
     g_assert_false(g_file_test(trigger, G_FILE_TEST_EXISTS));
     g_assert_false(g_file_test(ack, G_FILE_TEST_EXISTS));
     if (old) g_setenv("RUNTIME_DIRECTORY",old,TRUE);

@@ -20,6 +20,9 @@ bluetooth/
 *.zip
 *.png
 !panel/public/edition-resident.png
+!panel/public/relay-180.png
+!panel/public/relay-192.png
+!panel/public/relay-512.png
 !docs/dashboard.png
 !docs/button-map.png
 !docs/gallery.png

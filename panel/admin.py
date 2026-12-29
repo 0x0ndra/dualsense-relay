@@ -633,7 +633,7 @@ def dispatch(req, jobs, radios):
         except (BlockingIOError, sp.SubprocessError, RuntimeError) as err:
             raise ValueError() from err
         return {"ok": True}
-    if action in ("pro2Tune", "pro2Calibrate", "pro2Color"):
+    if action in ("pro2Tune", "pro2Calibrate", "pro2Color", "identify"):
         if (
             not pro2.LIBRARY.is_file()
             or radio.slot != "pi"
@@ -642,6 +642,10 @@ def dispatch(req, jobs, radios):
             or not radio.pad(arg)
         ):
             raise ValueError()
+        if action == "identify":
+            if set(req) != {"action", "mac"} or arg not in radio.links():
+                raise ValueError()
+            return {"ok": native.identify(arg)}
         if action == "pro2Color":
             return pro2.set_color(radio, arg, req)
         if action == "pro2Tune":

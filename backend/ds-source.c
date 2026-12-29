@@ -14,6 +14,7 @@
 #include <sys/inotify.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
+#include <sys/un.h>
 #include <unistd.h>
 
 #define MGMT_OP_SET_CONNECTABLE 0x0007
@@ -57,6 +58,9 @@ static uint8_t peak_high, peak_low;
 static gboolean vibrating;
 static unsigned active_rumble, feedback_sent, extended_reports;
 static gint64 confirm_until;
+static gint64 identify_until, identify_after;
+static int identify_fd = -1;
+static guint identify_watch;
 static int confirm;
 
 /* A short, anonymous history for the dashboard. systemd owns the private
@@ -72,6 +76,48 @@ static char *config_dir, *profile_file, *color_file;
 static const char *metrics_dir(void) {
     const char *dir = g_getenv("RUNTIME_DIRECTORY");
     return dir ? dir : "/run/switch-pad-metrics";
+}
+
+/* A native slot can change hands. Check the actual pad again in its own
+ * event loop before accepting a fixed, rate-limited identification pulse.
+ * The socket lives in the service's private runtime directory (0700). */
+static gboolean identify(gint fd, GIOCondition condition, gpointer unused) {
+    (void)unused;
+    if (condition & (G_IO_ERR | G_IO_HUP | G_IO_NVAL)) {
+        identify_watch = 0;
+        return G_SOURCE_REMOVE;
+    }
+    struct sockaddr_un peer;
+    socklen_t len = sizeof(peer);
+    char mac[18];
+    ssize_t n = recvfrom(fd, mac, sizeof(mac), MSG_DONTWAIT, (struct sockaddr *)&peer, &len);
+    if (n < 0 || !len || len > sizeof(peer)) return G_SOURCE_CONTINUE;
+    gint64 now = g_get_monotonic_time();
+    gboolean ok = n == 17 && !memcmp(mac, source, 17) && enhanced && reports &&
+                  connected_at && state->vibration && gain && now >= identify_after;
+    if (ok) {
+        identify_until = now + 220000;
+        identify_after = now + G_USEC_PER_SEC;
+        dirty = TRUE;
+    }
+    sendto(fd, ok ? "1" : "0", 1, MSG_DONTWAIT | MSG_NOSIGNAL, (struct sockaddr *)&peer, len);
+    return G_SOURCE_CONTINUE;
+}
+
+static void open_identify(void) {
+    if (!profile_file || !g_getenv("RUNTIME_DIRECTORY")) return;
+    struct sockaddr_un address = {.sun_family = AF_UNIX};
+    g_autofree char *path = g_build_filename(metrics_dir(), "identify", NULL);
+    if (g_strlcpy(address.sun_path, path, sizeof(address.sun_path)) >= sizeof(address.sun_path)) return;
+    int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (fd < 0) return;
+    g_unlink(path);
+    if (bind(fd, (struct sockaddr *)&address, sizeof(address)) < 0) {
+        close(fd);
+        return;
+    }
+    identify_fd = fd;
+    identify_watch = g_unix_fd_add(fd, G_IO_IN, identify, NULL);
 }
 
 /* Trigger selection is local to the connected pad and survives a layout edit.
@@ -198,7 +244,7 @@ static void read_gain(const char *path) {
     gain = (int)value;
     /* Discard the previous gain's latched motor peaks, especially on mute. */
     effects.high = effects.low = peak_high = peak_low = 0;
-    confirm_until = rumble_until = 0;
+    identify_until = confirm_until = rumble_until = 0;
     dirty = TRUE;
     g_autofree char *detail = g_strdup_printf("percent=%d", gain);
     log_event("source_gain", detail);
@@ -319,7 +365,10 @@ void ds_source_feedback(const uint8_t *packet, size_t size) {
     } else if (ds_rumble(packet, size, gain, &effects)) {
         latch();
     }
-    if (!state->vibration) confirm_until = 0;
+    if (!state->vibration) {
+        if (identify_until || confirm_until) dirty = TRUE;
+        identify_until = confirm_until = 0;
+    }
     if (high != effects.high || low != effects.low || effects.lights != state->lights) dirty = TRUE;
     effects.lights = state->lights;
 }
@@ -345,6 +394,10 @@ void ds_source_update(gint64 now) {
         confirm_until = 0;
         dirty = TRUE;
     }
+    if (identify_until && now >= identify_until) {
+        identify_until = 0;
+        dirty = TRUE;
+    }
     /* First output requests enhanced input. Release the Bluetooth startup LED
      * animation in a separate frame, then reapply the player and profile. */
     gboolean reset = !leds_reset && now - connected_at >= 2100000;
@@ -355,6 +408,10 @@ void ds_source_update(gint64 now) {
     frame.high = MAX(frame.high, peak_high);
     frame.low = MAX(frame.low, peak_low);
     if (confirm_until) frame.low = MAX(frame.low, (uint8_t)(gain * 3 / 4));
+    if (identify_until) {
+        frame.low = MAX(frame.low, (uint8_t)(gain * 11 / 10));
+        frame.high = MAX(frame.high, (uint8_t)gain);
+    }
     if (!send_effects(&frame, reset)) {
         if (errno == EAGAIN || errno == EINTR) retry_at = now + 2000;
         else {
@@ -367,7 +424,8 @@ void ds_source_update(gint64 now) {
     if (reset) leds_reset = TRUE;
     vibrating = frame.high || frame.low;
     peak_high = peak_low = 0;
-    dirty = reset || (!confirm_until && (frame.high != effects.high || frame.low != effects.low));
+    dirty = reset || (!identify_until && !confirm_until &&
+                      (frame.high != effects.high || frame.low != effects.low));
 }
 
 void ds_source_stats(void) {
@@ -449,6 +507,15 @@ static gboolean apply(const uint8_t *sticks, const uint8_t *b, gint64 received_a
 }
 
 static void drop(void) {
+    if (identify_fd >= 0) {
+        if (identify_watch) g_source_remove(identify_watch);
+        identify_watch = 0;
+        close(identify_fd);
+        identify_fd = -1;
+        g_autofree char *path = g_build_filename(metrics_dir(), "identify", NULL);
+        g_unlink(path);
+    }
+    identify_after = identify_until = 0;
     if (channels[1] >= 0 && last_output) {
         DsEffects off = {0};
         send_effects(&off, FALSE);
@@ -653,6 +720,7 @@ gboolean ds_source_take(int index, int client, const char *address, uint8_t leve
     if (channels[0] >= 0 && channels[1] >= 0) {
         last_change = g_get_monotonic_time();
         connected_at = last_change;
+        open_identify();
         publish_trigger();
         dirty = TRUE;
         if (shared_pads) close_listeners(); /* the next backend may listen now */

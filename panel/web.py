@@ -171,9 +171,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             name = "index.html" if path == "/" else path[1:]
             if not name or Path(name).name != name or not (PUBLIC / name).is_file():
                 return self.reply(404, {})
-            return self.reply(
-                200, (PUBLIC / name).read_bytes(), mimetypes.guess_type(name)[0]
+            mime = (
+                "application/manifest+json"
+                if name == "relay.webmanifest"
+                else mimetypes.guess_type(name)[0]
             )
+            return self.reply(200, (PUBLIC / name).read_bytes(), mime)
         except (ValueError, TypeError, RecursionError):
             return self.reply(400, {"error": "Check the supplied values."})
         except OSError:

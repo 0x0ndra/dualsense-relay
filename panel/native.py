@@ -6,6 +6,7 @@ take turns listening on the Pi radio and serve whichever bonded pad arrives.
 """
 
 import os
+import socket
 import sys
 
 import pro2
@@ -25,6 +26,25 @@ def unit(slot):
 
 def state(slot):
     return radios.RUN / f"switch-pad-native-{slot}" / "console"
+
+
+def identify(mac):
+    """Send only to the current owner. The backend checks the address again."""
+    identity = mac.encode("ascii")
+    for slot in USB:
+        path = state(slot)
+        try:
+            if path.with_name("profile").read_bytes()[:17] != identity:
+                continue
+            with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as client:
+                client.settimeout(0.25)
+                client.bind("")  # Linux autobind, no writable directory needed
+                client.connect(str(path.with_name("identify")))
+                client.send(identity)
+                return client.recv(1) == b"1"
+        except OSError:
+            continue
+    return False
 
 
 def available():

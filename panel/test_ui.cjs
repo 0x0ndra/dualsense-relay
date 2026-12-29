@@ -7,10 +7,12 @@ const fs = require("node:fs");
 async function check(browser, lang, width) {
   const cs = lang === "cs";
   const page = await browser.newPage({
+    serviceWorkers: "block",
     locale: cs ? "cs-CZ" : "en-US",
     viewport: { width, height: 900 },
     reducedMotion: "reduce",
   });
+  const identified = [];
   const errors = [],
     actions = [];
   page.on("pageerror", (e) => errors.push(e.message));
@@ -77,6 +79,10 @@ async function check(browser, lang, width) {
     const { action, mac, slot } = route.request().postDataJSON();
     state.slot = slot;
     if (action === "status") return route.fulfill({ json: state });
+    if (action === "identify") {
+      identified.push(mac);
+      return route.fulfill({json:{ok:true}});
+    }
     if (["onboard", "automatic", "native"].includes(action)) {
       state.route = action;
       state.job = { action, step: "done" };
@@ -180,6 +186,7 @@ async function check(browser, lang, width) {
   try {
     await page.goto("https://relay.invalid/");
     await checkView();
+    assert.match(await page.locator("#install-app h2").innerText(), cs ? /Přidat/ : /Install/);
     for (const mode of ["onboard", "automatic"]) {
       await click(mode);
       await click("submit");
@@ -409,6 +416,12 @@ async function check(browser, lang, width) {
     await page.goto("https://relay.invalid/?slot=pi&view=2#settings");
     await page.locator(".pad-surface strong").first().getByText("GL").waitFor();
     const tune = page.locator(".tuning");
+    const locate = page.locator(".identify");
+    assert.deepEqual(identified, []);
+    await locate.click();
+    await page.getByText(next === "cs" ? "Vibrace odeslána." : "Vibration sent.", {exact:true}).waitFor();
+    assert.deepEqual(identified, ["Second"]);
+    assert.ok(await locate.isDisabled());
     const color = (field,value) => page.locator(`[data-field="${field}"] button[value="${value}"]`);
     await page.locator(".edition-name button").click();
     const tabs = page.locator(".edition-tabs button");
@@ -431,6 +444,11 @@ async function check(browser, lang, width) {
     await page.locator('[data-player="1"]').click();
     assert.equal(await color("light","auto").getAttribute("aria-pressed"), "true");
     assert.equal(await page.locator(".edition-name strong").innerText(),"White");
+    await Promise.all([
+      page.waitForResponse(r => r.url().endsWith("/api") && r.request().postDataJSON().action === "identify"),
+      locate.click(),
+    ]);
+    assert.deepEqual(identified, ["Second","Pad"]);
     await page.locator('[data-player="2"]').click();
     await page.reload();
     await page.locator('.favorites [data-edition="wolverine"][aria-pressed="true"]').waitFor();

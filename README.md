@@ -14,6 +14,7 @@ Use a wireless DualSense on a Nintendo Switch 2 with a Raspberry Pi 5. The Pi ha
 
 ## What it does
 
+- **[Install Relay on your phone](docs/setup.md#add-relay-to-your-home-screen).** Launch the dashboard from your Home Screen while connected to Tailscale.
 - **Switch languages.** Use CZ or EN in the header to change the dashboard language. Relay remembers your choice in this browser.
 - **Watch live inputs.** Press a button, move either stick or squeeze a trigger to see it on the dashboard. The button map highlights the matching Switch controls.
 - **Look up any button.** Open the [interactive button map](docs/controls.md#button-map) and select either controller to see the matching input. You can also display Switch labels on the DualSense.
@@ -22,7 +23,7 @@ Use a wireless DualSense on a Nintendo Switch 2 with a Raspberry Pi 5. The Pi ha
 - **Feel game feedback.** The bridge translates rumble intensity, drives the player LEDs, and generates four local trigger profiles. Tap mute to switch profiles. Adjust vibration in the dashboard while playing.
 - **Use motion controls.** Relay translates gyro and accelerometer data when a game requests motion input.
 - **Play as a Switch 2 Pro Controller.** [Native mode](docs/native.md) adds the C, GL and GR buttons, wakes the console with PS and gives each DualSense its own layout, calibration, game presets and colors. Try a layout first in the [input preview](docs/pro2.md).
-- **[Choose a design for each DualSense](docs/native.md#controller-appearance).** Switch 2 Pro mode includes 32 designs, from Midnight Black and both GTA VI finishes to DualSense Edge. The dashboard, button map and preview use the same artwork.
+- **[Choose a design for each DualSense](docs/native.md#controller-appearance).** Switch 2 Pro mode includes 32 designs, from Midnight Black and both GTA VI finishes to DualSense Edge. The dashboard, button map and preview use the same artwork. Use **Identify by vibration** to find the selected controller during play.
 - **Manage pairing privately.** Pair, select and forget devices, tune feedback and view battery status in a self-hosted dashboard. The web processes exit when idle.
 
 ## Before you install
@@ -40,6 +41,18 @@ Use a wireless DualSense on a Nintendo Switch 2 with a Raspberry Pi 5. The Pi ha
 | What has been tested? | A real Pi 5, a standard DualSense and a Switch 2 using the onboard radio. Switch 2 Pro mode ran with two DualSense pads on two BT500 adapters, see [what was verified](docs/native.md#verified-and-unverified). Touchpad zones, adjustable activation and button priority have automated coverage and await in-game testing. The public installer and pairing flow still need independent hardware testing. |
 
 ## Get started
+
+### Guided setup
+
+For a fresh Raspberry Pi 5 running 64-bit Debian Bookworm or Raspberry Pi OS Bookworm, join the Pi and your trusted admin device to Tailscale with HTTPS enabled. Leave the USB radios unplugged. [Download the source ZIP](https://github.com/0x0ndra/dualsense-relay/archive/refs/heads/main.zip), extract it and open the project folder on the Pi. Run as your normal user.
+
+```sh
+./setup.sh
+```
+
+Enter your admin device’s Tailscale IPv4 and confirm. Setup checks the Pi and port 8443, installs packages, builds and tests Relay, installs the services and prints the private dashboard URL. Continue with [pairing](docs/setup.md#3-pair-in-the-dashboard). Run `./setup.sh --check` for preflight only. The guided installer stops if it detects an existing installation. [USB radios](docs/setup.md#optional-asus-usb-bt500) are optional after onboard pairing.
+
+### Manual build
 
 On a 64-bit Debian Bookworm based Pi with a working Bluetooth radio, build as a regular user.
 

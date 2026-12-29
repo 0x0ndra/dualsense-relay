@@ -30,7 +30,7 @@ An active backend confirms each new layout to the panel. When upgrading an alrea
 
 ## Controller appearance
 
-The Bluetooth suffix on each player tab identifies the paired DualSense. Move a stick in the live view to see which controller you are holding. Select its tile and open **Settings → Design → All designs**. Choose from 19 standard finishes, 10 limited editions, two Edge designs and one custom design. Set the light bar separately below the gallery.
+The Bluetooth suffix on each player tab identifies the paired DualSense. To find a controller, choose its tile and press **Settings → Design → Identify by vibration**. The selected DualSense vibrates for 220 ms without pausing gameplay. The button requires a connected pad and nonzero vibration. The backend accepts one pulse per second. You can also move a stick in the live view. Select its tile and open **Settings → Design → All designs**. Choose from 19 standard finishes, 10 limited editions, two Edge designs and one custom design. Set the light bar separately below the gallery.
 
 ![The ten illustrated limited editions in the offline gallery](gallery.png)
 

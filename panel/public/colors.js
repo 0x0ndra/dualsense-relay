@@ -17,6 +17,10 @@ const padColors = (() => {
     <div class="color-preview" aria-hidden="true"></div>
     <div class="color-options">
       <h2><b></b><small></small></h2>
+      <button type="button" class="identify"><svg width="20" height="20" viewBox="0 0 24 24"
+        fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+        <rect x="8" y="5" width="8" height="14" rx="3"/><path d="M5 8Q3 12 5 16M19 8Q21 12 19 16M2 6Q-1 12 2 18M22 6Q25 12 22 18"/>
+      </svg><span></span></button>
       <div class="palette" role="group" aria-label="${lightLabel}" data-field="light">
         <h3>${lightLabel}<output></output></h3><div class="swatches"></div>
       </div>
@@ -50,6 +54,26 @@ const padColors = (() => {
   image.after(...image.parentElement.querySelectorAll(".paint"));
   const paints = document.querySelectorAll(".paint");
   const gallery = padEditions.mount(root, value => save("edition",value));
+  const identify = root.querySelector(".identify");
+  let locating = false;
+  identify.onclick = async () => {
+    if (locating || pending || saving || !mac) return;
+    const target = mac;
+    locating = identify.disabled = true;
+    try {
+      const {ok} = await request({action:"identify", mac:target});
+      if (target === mac) toast(ok
+        ? t("Vibration sent.", "Vibrace odeslána.")
+        : t("No response. Check the controller and try again.", "Ovladač neodpověděl. Zkus to znovu."));
+    } catch (e) {
+      toast(e.message);
+    } finally {
+      setTimeout(() => {
+        locating = false;
+        update(state);
+      }, 1100);
+    }
+  };
   let mac, pair, edition, displayed, revision = 0, pending = false;
   const palette = root.querySelector(".palette");
   for (const [value,label] of lights) {
@@ -96,6 +120,12 @@ const padColors = (() => {
       return;
     }
     mac = s.pads[pad.index];
+    const muted = s.settings.DS_RUMBLE === 0;
+    identify.disabled = locating || !pad.connected || !s.active || muted;
+    identify.querySelector("span").textContent = !pad.connected || !s.active
+      ? t("Controller offline", "Ovladač je odpojený")
+      : muted ? t("Vibration off", "Vibrace jsou vypnuté")
+      : t("Identify by vibration", "Najít vibrací");
     edition = pad.edition ?? null;
     root.querySelector("b").textContent = "DualSense " + s.player + " · " +
       t("Design", "Vzhled");

@@ -165,6 +165,45 @@ class Games(unittest.TestCase):
             pro2.set_color(self.pi, DS, dict(req, value="white", base="edge"))
             self.assertEqual(pro2.edition(self.pi, DS), "white")
 
+    def test_identify_only_active_bond_and_current_slot(self):
+        jobs = admin.Jobs(self.pi)
+        req = dict(action="identify", mac=DS)
+        native.marker().touch()
+        for slot, mac in [("usb1", OTHER), ("usb2", DS)]:
+            path = native.state(slot).with_name("profile")
+            path.parent.mkdir()
+            path.write_bytes(mac.encode() + bytes(pro2.DEFAULT))
+        with (
+            patch.object(admin, "busy", return_value=False),
+            patch.object(pro2, "LIBRARY", native.marker()),
+            patch.object(
+                radios.Radio, "pad", side_effect=lambda mac: mac in (DS, OTHER)
+            ),
+            patch.object(radios.Radio, "links", return_value={DS: 9}),
+            patch("native.socket.socket") as socket,
+        ):
+            for bad in (
+                dict(mac=OTHER),
+                dict(mac=NS),
+                dict(mac="../x"),
+                dict(duration=999),
+            ):
+                with self.assertRaises(ValueError):
+                    admin.dispatch({**req, **bad}, jobs, {})
+            socket.assert_not_called()
+            client = socket.return_value.__enter__.return_value
+            client.recv.return_value = b"1"
+            self.assertTrue(admin.dispatch(req, jobs, {})["ok"])
+            client.connect.assert_called_once_with(
+                str(native.state("usb2").with_name("identify"))
+            )
+            client.send.assert_called_once_with(DS.encode())
+            client.recv.side_effect = TimeoutError()
+            self.assertFalse(admin.dispatch(req, jobs, {})["ok"])
+            native.marker().unlink()
+            with self.assertRaises(ValueError):
+                admin.dispatch(req, jobs, {})
+
     def test_only_selected_bond_can_supply_measurement(self):
         jobs = admin.Jobs(self.pi)
         jobs.other.target = 9
