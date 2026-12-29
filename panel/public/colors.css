@@ -41,7 +41,7 @@
   height: var(--art-h);
 }
 .paint.pad { filter: none; }
-.paint.coat { mix-blend-mode: multiply; }
+.shell-ink { mix-blend-mode: multiply; }
 .paint.strip { filter: drop-shadow(0 0 3px currentColor); }
 .swatches {
   display: grid;
@@ -80,7 +80,7 @@
   .colors h2 { font-size: 17px; gap: 4px; }
 }
 
-/* Use a registered local photo in all three views, behind live feedback. */
+/* Use the selected artwork in all three views, behind live feedback. */
 .use-edition .hero img.pad, .use-edition .color-preview img { opacity: 0; }
 .use-edition .ds .map-pad::before { background-image: none; }
 .paint.edition { filter: drop-shadow(0 11px 9px #0006); }

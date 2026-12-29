@@ -56,8 +56,10 @@ async function check(browser, lang, width) {
     buttonDelays: [],
   };
   state.pro2 = { mode: "preview", mapping: state.mapping.slice() };
-  state.pro2.editions = fs.readdirSync(path.join(__dirname, "public"))
-    .filter(n => /^edition-[a-z0-9-]+\.png$/.test(n)).map(n => n.slice(8,-4));
+  state.pro2.editions = Object.keys(require("./gallery.json"));
+  state.pro2.photos = state.pro2.editions.filter(key => fs.existsSync(
+    path.join(__dirname, "public", key === "white" ? "dualsense.png" : "edition-"+key+".png")
+  ));
   state.pro2.mapping[0] = 28;
   state.pro2.mapping[19] = 29;
   state.pro2.mapping[20] = 30;
@@ -408,29 +410,32 @@ async function check(browser, lang, width) {
     await page.locator(".pad-surface strong").first().getByText("GL").waitFor();
     const tune = page.locator(".tuning");
     const color = (field,value) => page.locator(`[data-field="${field}"] button[value="${value}"]`);
-    const gallery = state.pro2.editions.includes("wolverine");
-    if (gallery) {
-      await page.locator(".edition-name button").click();
-      await page.locator(".edition-tabs button").nth(1).click();
-      await page.locator('.edition-grid [data-edition="wolverine"]').click();
-      await page.waitForFunction(() => state.padProfile.edition === "wolverine");
-    } else await color("shell","9457ff").click();
+    await page.locator(".edition-name button").click();
+    const tabs = page.locator(".edition-tabs button");
+    assert.equal(await tabs.count(), 4);
+    const designs = [];
+    for (const i of [0,2,3,1]) {
+      await tabs.nth(i).click();
+      const tiles = page.locator(".edition-grid button");
+      designs.push(...await tiles.evaluateAll(buttons => buttons.map(b => b.dataset.edition)));
+      assert.equal(await tiles.locator("svg image").count(), await tiles.count());
+    }
+    assert.equal(designs.length, 32);
+    assert.deepEqual(designs.sort(), [...state.pro2.editions].sort());
+    await page.locator('.edition-grid [data-edition="wolverine"]').click();
+    await page.waitForFunction(() => state.padProfile.edition === "wolverine");
     await color("light","18ceff").click();
     await page.waitForFunction(() => state.padProfile.colors[1] === "18ceff");
-    assert.deepEqual(state.players[1].colors, [gallery ? "ffffff" : "9457ff","18ceff"]);
+    assert.deepEqual(state.players[1].colors, ["ffffff","18ceff"]);
     assert.deepEqual(state.players[0].colors, ["ffffff","auto"]);
     await page.locator('[data-player="1"]').click();
     assert.equal(await color("light","auto").getAttribute("aria-pressed"), "true");
-    if (gallery) assert.equal(await page.locator(".edition-name strong").innerText(),"White");
+    assert.equal(await page.locator(".edition-name strong").innerText(),"White");
     await page.locator('[data-player="2"]').click();
     await page.reload();
-    if (gallery) {
-      await page.locator('.favorites [data-edition="wolverine"][aria-pressed="true"]').waitFor();
-      assert.equal(await page.locator('.paint.edition image[href="/edition-wolverine.png"]').count(),3);
-    } else {
-      await page.locator('.colors [value="9457ff"][aria-pressed="true"]').waitFor();
-      assert.equal(await page.locator(".paint.coat").count(), 3);
-    }
+    await page.locator('.favorites [data-edition="wolverine"][aria-pressed="true"]').waitFor();
+    const art = state.pro2.photos.includes("wolverine") ? "/edition-wolverine.png" : "/controller.svg";
+    assert.equal(await page.locator(`.paint.edition image[href="${art}"]`).count(),3);
     if (process.env.TUNE_SHOTS && [320,390,1280].includes(width)) {
       const langNow = await page.locator("html").getAttribute("lang");
       await page.locator(".colors").screenshot({path: path.join(process.env.TUNE_SHOTS,"colors-"+langNow+"-"+width+".png")});

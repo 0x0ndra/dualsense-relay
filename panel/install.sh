@@ -20,8 +20,8 @@ PYTHON
 id -u switch-pad-web &>/dev/null || useradd --system --no-create-home --shell /usr/sbin/nologin switch-pad-web
 dir=/opt/switch-pad-panel
 install -d "$dir/public" /etc/systemd/system/switch-pad.service.d
-install -m 644 admin.py input_test.py pro2.py radios.py router.py pairing.py meter.py padstream.py web.py pair_agent.py "$dir/"
-install -m 644 public/* "$dir/public/"
+install -m 644 native.py admin.py input_test.py pro2.py radios.py router.py pairing.py meter.py padstream.py web.py pair_agent.py "$dir/"
+bash install-assets.sh "${3:-../build}" "$dir"
 install -d -m 700 /etc/switch-pad /var/lib/pcble2gamepad
 umask 077
 printf 'PAD_HOST=%s\nPAD_ADMIN=%s\nPAD_RADIO=%s\n' "$host" "$admin" "$radio" >/etc/switch-pad/panel.env

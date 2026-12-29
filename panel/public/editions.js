@@ -8,7 +8,7 @@ const padEditions = (() => {
   const wolverine = [134,-14,932,699];
   const groups = [
     [t("Colors", "Barvy"), [
-      ["white","White","ffffff",[0,0,1200,675]],
+      ["white","White","ffffff"],
       ["midnight","Midnight Black","393b43"], ["cosmic","Cosmic Red","c11a56"],
       ["starlight","Starlight Blue","56baff"], ["nova","Nova Pink","ff559e"],
       ["galactic","Galactic Purple","7342d7"], ["camo","Gray Camouflage","928d88"],
@@ -47,10 +47,18 @@ const padEditions = (() => {
   function select(pad) {
     return entries.get(pad?.edition || legacy[pad?.colors?.[0]]) || entries.get("white");
   }
+  const photoView = padArt.sourceSize[0] === 1200;
+  let photos = new Set();
   function picture(item) {
+    // Match D-pad and face-button centers when only some photos are installed.
+    if (!photos.has(item.key)) {
+      const drawing = padIllustrations(item);
+      return photoView ? `<g transform="translate(52 -15) scale(1.217)">${drawing}</g>` : drawing;
+    }
     const [x,y,w,h] = item.frame;
     const mask = item.frame === direct || item.key === "edgeblack" ? ' clip-path="url(#pad-outline)"' : "";
-    return `<g${mask}><image x="${x}" y="${y}" width="${w}" height="${h}" href="${path(item.key)}"/></g>`;
+    const image = `<g${mask}><image x="${x}" y="${y}" width="${w}" height="${h}" href="${path(item.key)}"/></g>`;
+    return photoView ? image : `<g transform="scale(.822) translate(-52 15)">${image}</g>`;
   }
   function mount(root, save) {
     const pick = document.createElement("section");
@@ -68,7 +76,7 @@ const padEditions = (() => {
     document.body.append(dialog);
     const grid = dialog.querySelector(".edition-grid"), tabs = dialog.querySelector(".edition-tabs");
     const open = pick.querySelector("button");
-    let current, identity, available, category, featuredItem;
+    let current, identity, available, category, featuredItem, catalog;
     function showFavorites() {
       if (!current || current === featuredItem || document.getElementById("settings").hidden) return;
       const featured = new Set([current.key,"wolverine","gtablack","lastofus","edge","resident"]);
@@ -84,7 +92,7 @@ const padEditions = (() => {
       button.setAttribute("aria-label",item.name);
       button.setAttribute("aria-pressed",String(item === current));
       button.style.setProperty("--accent","#"+item.color);
-      button.innerHTML = `<svg viewBox="150 46 900 578" aria-hidden="true">${picture(item)}</svg>`;
+      button.innerHTML = `<svg viewBox="${photoView ? "150 46 900 578" : "125 48 650 417"}" aria-hidden="true">${picture(item)}</svg>`;
       if (!compact) button.append(item.name);
       button.onclick = () => {
         if (dialog.open) dialog.close();
@@ -122,7 +130,15 @@ const padEditions = (() => {
         return null;
       }
       const keys = s.pro2?.editions || [];
-      available = [...entries.values()].filter(item => item.key === "white" || keys.includes(item.key));
+      const installed = s.pro2?.photos || [];
+      const signature = keys.join() + "|" + installed.join();
+      if (catalog !== signature) {
+        catalog = signature;
+        photos = new Set(installed);
+        available = [...entries.values()].filter(item => item.key === "white" || keys.includes(item.key));
+        current = featuredItem = null;
+        dialog.close();
+      }
       let item = select(s.padProfile);
       if (!available.includes(item)) item = entries.get("white");
       dialog.querySelector("h2").textContent = "DualSense " + s.player + " · " + t("Design", "Vzhled");

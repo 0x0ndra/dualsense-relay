@@ -51,13 +51,19 @@ def edition_path(radio, mac):
 
 @lru_cache(maxsize=1)
 def editions():
-    # Optional local photos. Never fetch external assets from an admin session.
+    return sorted(json.loads(Path(__file__).with_name("gallery.json").read_text()))
+
+
+@lru_cache(maxsize=1)
+def photos():
     public = Path(__file__).parent / "public"
-    return sorted(
-        p.stem.removeprefix("edition-")
-        for p in public.glob("edition-*.png")
-        if re.fullmatch("edition-[a-z0-9-]{1,36}", p.stem) and p.is_file()
-    )
+    return [
+        key
+        for key in editions()
+        if (
+            public / ("dualsense.png" if key == "white" else f"edition-{key}.png")
+        ).is_file()
+    ]
 
 
 def edition(radio, mac):

@@ -16,7 +16,7 @@ install -m 755 "$checkout/build-pro/pcble2gamepad-pro-poc" /opt/switch-pad/relay
 install -m 755 "$checkout/build-pro/relay-pro2" /opt/switch-pad/relay-pro2
 rm -f "$units/switch-pad-native.service"
 install -m 644 native.py admin.py input_test.py pro2.py radios.py router.py pairing.py meter.py padstream.py web.py pair_agent.py "$dir/"
-install -m 644 public/* "$dir/public/"
+bash install-assets.sh "$checkout" "$dir"
 radio=$(sed -n 's/^PAD_RADIO=//p' /etc/switch-pad/panel.env)
 PAD_RADIO=$radio python3 -B -s "$dir/radios.py" enroll
 [[ -f /etc/switch-pad/usb1/radio ]] || { echo "No dedicated BT500 found"; exit 1; }

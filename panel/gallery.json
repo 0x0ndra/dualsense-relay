@@ -1,0 +1,127 @@
+{
+  "white": {
+    "url": "https://gmedia.playstation.com/is/image/SIEPDC/DualsenseController-White01-16x9-01-28feb26$en?fmt=png-alpha&wid=1200",
+    "sha256": "f8ada0831777a7af9dfae89e1778488cda93104a7285614e688cac048cb75362"
+  },
+  "midnight": {
+    "url": "https://gmedia.playstation.com/is/image/SIEPDC/DualsenseController-MidnightBlack01-16x9-01-28feb26$en?fmt=png-alpha&wid=1200",
+    "sha256": "e3d921804ff48aef981d83a48bc8df99fb48171fe5333ac91e1a438cee046c92"
+  },
+  "cosmic": {
+    "url": "https://gmedia.playstation.com/is/image/SIEPDC/DualsenseController-CosmicRed01-16x9-01-28feb26$en?fmt=png-alpha&wid=1200",
+    "sha256": "6e7aa55e5a8d48ed789acee11433f88b56d4cd5398feff0a70e74a636781a3ff"
+  },
+  "starlight": {
+    "url": "https://gmedia.playstation.com/is/image/SIEPDC/DualsenseController-StarlightBlue01-16x9-01-28feb26$en?fmt=png-alpha&wid=1200",
+    "sha256": "c79416f88865d039e8061395eaf3eb8a9b4b62e133abe5f6a951aa1a2b1b5518"
+  },
+  "nova": {
+    "url": "https://gmedia.playstation.com/is/image/SIEPDC/DualsenseController-NovaPink01-16x9-01-28feb26$en?fmt=png-alpha&wid=1200",
+    "sha256": "e66a99eed206a785a879f5bd71369f84a5a6a137eff36f39b7feac96325b0536"
+  },
+  "galactic": {
+    "url": "https://gmedia.playstation.com/is/image/SIEPDC/DualsenseController-GalaticPurple01-16x9-01-28feb26$en?fmt=png-alpha&wid=1200",
+    "sha256": "627290ebe5bba351e09a39133df9246e79260b5880d9b5dffb9373dcc357d66f"
+  },
+  "cobalt": {
+    "url": "https://gmedia.playstation.com/is/image/SIEPDC/DualsenseController-CobaltBlue01-16x9-01-28feb26$en?fmt=png-alpha&wid=1200",
+    "sha256": "b5b4c0c54f090095f0bb0dac0673d2817a8a953bf08efd748b86af241043e99d"
+  },
+  "volcanic": {
+    "url": "https://media.direct.playstation.com/is/image/sierialto/DualSense-VolcanicRed-Hero-1-NEW?fmt=png-alpha&wid=1200",
+    "sha256": "75e4263bb6fe4f52f3f98a55ecf00246faec3f2c4c96a1e012e0b478ebd205b0"
+  },
+  "sterling": {
+    "url": "https://gmedia.playstation.com/is/image/SIEPDC/DualsenseController-SterlingSilver01-16x9-01-28feb26$en?fmt=png-alpha&wid=1200",
+    "sha256": "4d063592f17c76d7d4355c3848ab6c152694e7a93bfc41209d6bc29b3ae9b005"
+  },
+  "camo": {
+    "url": "https://gmedia.playstation.com/is/image/SIEPDC/DualsenseController-GrayCamo01-16x9-01-28feb26$en?fmt=png-alpha&wid=1200",
+    "sha256": "480c6644746938c1be193e76a189ebde529f38e0177133e95ada5229318372b3"
+  },
+  "teal": {
+    "url": "https://gmedia.playstation.com/is/image/SIEPDC/DualsenseController-ChromaTeal01-16x9-01-28feb26$en?fmt=png-alpha&wid=1200",
+    "sha256": "9a8aebd1330fef630a18b07a1c63594252a3da062ceb0876afbc297a01f8a276"
+  },
+  "pearl": {
+    "url": "https://gmedia.playstation.com/is/image/SIEPDC/DualsenseController-ChromaPearl01-16x9-01-28feb26$en?fmt=png-alpha&wid=1200",
+    "sha256": "a501ca524459b115776c9d156de8fb5d56e0819c87883e0761e850f04e714ab8"
+  },
+  "indigo": {
+    "url": "https://gmedia.playstation.com/is/image/SIEPDC/DualsenseController-ChromaIndigo01-16x9-01-28feb26$en?fmt=png-alpha&wid=1200",
+    "sha256": "223666ed22ca9c89925bdcb33dd337fcf8e401604bab5fb728a821b7d800f208"
+  },
+  "techno": {
+    "url": "https://gmedia.playstation.com/is/image/SIEPDC/DualsenseController-TechnoRed01-16x9-01-28feb26$en?fmt=png-alpha&wid=1200",
+    "sha256": "d224c4857c673567535ba25b7cc8517be4347c35ac72d2a8bdcdbdb04dffa2b8"
+  },
+  "remix": {
+    "url": "https://gmedia.playstation.com/is/image/SIEPDC/DualsenseController-RemixGreen01-16x9-01-28feb26$en?fmt=png-alpha&wid=1200",
+    "sha256": "a48ef50e366cd2e3499066d4cb2f431ee621358814e23a55c483fa67c97317c5"
+  },
+  "rhythm": {
+    "url": "https://gmedia.playstation.com/is/image/SIEPDC/DualsenseController-RythymBlue01-16x9-01-28feb26$en?fmt=png-alpha&wid=1200",
+    "sha256": "4d1937d0282b8acb63701c31cf8672b4786b665d32061ecab64d79d1857067a5"
+  },
+  "graphite": {
+    "url": "https://gmedia.playstation.com/is/image/SIEPDC/DUALSENSE-GRAPHITE-GREY-PR-01-16x9-01-09jul26-_en?fmt=png-alpha&wid=1200",
+    "sha256": "35f469b6371a0497002958a5193fddba77b53f005b2f35fe65e3e8581050f67a"
+  },
+  "emerald": {
+    "url": "https://gmedia.playstation.com/is/image/SIEPDC/DUALSENSE-EMERALD-GREEN-PR-01-16x9-01-09jul26-_en?fmt=png-alpha&wid=1200",
+    "sha256": "fad5ebb94412bf958583d3a236e0119789106f268160018509b79d1e5fb5f8ca"
+  },
+  "flare": {
+    "url": "https://gmedia.playstation.com/is/image/SIEPDC/DUALSENSE-FLARE-ORANGE-PR-01-16x9-01-09jul26-_en?fmt=png-alpha&wid=1200",
+    "sha256": "5c2d3f173fba49c403e494434c0924427ca1cf98d5de50bff01c0e568dae3ec6"
+  },
+  "wolverine": {
+    "url": "https://gmedia.playstation.com/is/image/SIEPDC/DUALSENSE-LE-MWOLVERINE-PR-01-YELL-4x3-01-06jul26-en?fmt=png-alpha&wid=1200",
+    "sha256": "943c1f5a11b607ef8346ec82cd3a75ad773776d86f03701abae2a94313d33d91"
+  },
+  "adamantium": {
+    "url": "https://gmedia.playstation.com/is/image/SIEPDC/DUALSENSE-LE-MWOLVERINE-PR-4x3-01-06jul26-en?fmt=png-alpha&wid=1200",
+    "sha256": "a1f2d2116a11a60d197847c4d03090b3e1b00e44a5b2aecfd7e69805bee8d969"
+  },
+  "gtablack": {
+    "url": "https://gmedia.playstation.com/is/image/SIEPDC/GTAVI-Black-DualSense-LE-image-block-01-en-26aug26?fmt=png-alpha&wid=1200",
+    "sha256": "390cff5a1833897bcd98c18902af456a2d39d0c4ac74cfa580b2ea31da5fd02a"
+  },
+  "gtawhite": {
+    "url": "https://gmedia.playstation.com/is/image/SIEPDC/GTAVI-White-DualSense-LE-image-block-01-en-26aug26?fmt=png-alpha&wid=1200",
+    "sha256": "9a0ffecddff3817726f21925bbcf5ac582c3485621d9494600d26b4ba987ef75"
+  },
+  "lastofus": {
+    "url": "https://media.direct.playstation.com/is/image/sierialto/TLOU-LE-DS-Hero-1-Front?fmt=png-alpha&wid=1200",
+    "sha256": "edfe27e529e7da121c480047b4ac207745bab42ef0d9cfda69485433f762badb"
+  },
+  "yotei": {
+    "url": "https://gmedia.playstation.com/is/image/SIEPDC/ghost-of-yotei-controllers-dualsense-gold-image-02-en-08sep25?fmt=png-alpha&wid=1200",
+    "sha256": "3aced0ac9b5ed859157bc9f35bae90915325ce87f40d5aa3a9537f403fb7ca75"
+  },
+  "marathon": {
+    "url": "https://gmedia.playstation.com/is/image/SIEPDC/Marathon-LE-DualSense-image-block-02-en-12jan26?fmt=png-alpha&wid=1200",
+    "sha256": "4713cb2c128cf5364421e33738f6771b45d3f65d851cc3a16c2073cca9d9cca8"
+  },
+  "bond": {
+    "url": "https://gmedia.playstation.com/is/image/SIEPDC/007-First-Light-LE-DualSense-image-block-01-en-02apr26?fmt=png-alpha&wid=1200",
+    "sha256": "6d4cf29d7a02252ccea48cd772639c58dfdb5739122e16246708d3d9355b7285"
+  },
+  "lisa": {
+    "url": "https://gmedia.playstation.com/is/image/SIEPDC/Lisa-dualsense-controller-direct-offset-01-en-05oct26?fmt=png-alpha&wid=1200",
+    "sha256": "7582faf0e499261188d5a283c7d4b75ad3ce95d01737bd83611c8f3d9798e460"
+  },
+  "gt": {
+    "url": "https://gmedia.playstation.com/is/image/SIEPDC/Gran-tursimo30th-LE-DualSense-image-block-01-en-02oct26?fmt=png-alpha&wid=1200",
+    "sha256": "84399693134fc6e6c209f81e4623d0b38c7082d5ec4aab3b95bace34f2aba627"
+  },
+  "edge": {
+    "url": "https://gmedia.playstation.com/is/image/SIEPDC/dualsense-edge-listing-thumb-01-en-23aug22?fmt=png-alpha&wid=1200",
+    "sha256": "4f9c3b59ebeba2a1529073bcf64e99d2bc473852843142cca4b1191aa6fff664"
+  },
+  "edgeblack": {
+    "url": "https://media.direct.playstation.com/is/image/sierialto/DSEdge-black-Hero-1?fmt=png-alpha&wid=1200",
+    "sha256": "e90d02a14271587bf5ff50322c4e5faedcdc9df59dcf34cd2204861e9986a873"
+  },
+  "resident": null
+}

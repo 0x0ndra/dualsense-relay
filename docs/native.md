@@ -30,9 +30,16 @@ An active backend confirms each new layout to the panel. When upgrading an alrea
 
 ## Controller appearance
 
-The Bluetooth suffix on each player tab identifies the paired DualSense. To tell which pad is in your hand, move a stick in the live view or select a distinctive light bar color in **Settings → Colors**. Shell color is a visual preference for the dashboard, map and preview. The Pi cannot infer the physical finish.
+The Bluetooth suffix on each player tab identifies the paired DualSense. Move a stick in the live view to see which controller you are holding. Select its tile and open **Settings → Design → All designs**. Choose from 19 standard finishes, 10 limited editions, two Edge designs and one custom design. Set the light bar separately below the gallery.
 
-The standard illustration has a color palette. Installations using local front photos can choose **Settings → Design → All designs**. An edition changes the dashboard art only. Edge artwork does not change hardware detection, button assignments or support for extra controls. Photos are optional and are not distributed with the repository. The panel loads only local files, with no external image requests.
+![The ten illustrated limited editions in the offline gallery](gallery.png)
+
+The Pi cannot detect a physical finish. The design only changes the artwork on the dashboard, map and preview. Selecting Edge does not enable extra controls.
+
+Both the source ZIP and Git checkout include all 32 choices. The default build also fetches optional front views from PlayStation into `build/gallery` and checks each file against [gallery.json](../panel/gallery.json). If a download fails or its checksum changes, that design keeps its illustration. The panel only serves local files.
+
+- To skip photo downloads, use `RELAY_PHOTOS=0 ./deploy/build.sh "$PWD/build"`. Builds with a custom upstream repository skip them by default.
+- To retry downloads as a regular user, run `python3 tools/gallery.py "$PWD/build/gallery"` before [installing the USB radios](setup.md#optional-asus-usb-bt500). Use the same build directory for both commands. The installer checks the files again and preserves previously installed photos when a replacement is unavailable.
 
 The design and light bar follow the pad across reconnects and USB slot changes. Pick white and **Trigger profile** to restore the defaults. The low battery warning takes priority even when the light bar is off. Changing colors leaves player LEDs, rumble, trigger effects and game presets alone. Forgetting the pad clears its preferences.
 

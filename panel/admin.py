@@ -557,6 +557,7 @@ def pro2_status(jobs, result):
         "mapping": shared,
         "mode": "preview",
         "editions": pro2.editions(),
+        "photos": pro2.photos(),
         "testAvailable": "usb1" in result["radios"] and input_test.HELPER.is_file(),
         "testRunning": result["radios"][radio.slot]["testing"],
     }

@@ -23,6 +23,7 @@ The [upstream protocol notes](https://github.com/wozt/pcble2gamepad/blob/adb1641
 
 - [Manrope](https://github.com/sharanda/manrope) via Fontsource, [SIL Open Font License](panel/public/font-license.txt).
 - [Lucide](https://lucide.dev/) SVG icons, [ISC and MIT notices](panel/public/icons-license.txt).
-- The controller diagrams and Relay mark are project SVG assets. Screenshots use synthetic data.
+- The controller diagrams, illustrated finishes and Relay mark are project SVG assets. Screenshots use synthetic data. The custom Resident Evil design is an AI-generated fan illustration.
+- Optional product photos come from [PlayStation](https://www.playstation.com/en-us/accessories/dualsense-wireless-controller/) and [PlayStation Direct](https://direct.playstation.com/). The [download manifest](panel/gallery.json) records their sources and SHA-256 checksums. Product photos remain the property of their respective owners and are excluded from the source distribution.
 
 Product names and trademarks belong to their respective owners.

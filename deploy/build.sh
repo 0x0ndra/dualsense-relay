@@ -17,3 +17,7 @@ cp "$backend"/*.[ch] "$checkout/poc/"
 meson setup --buildtype=release "$checkout/build-pro" "$checkout/poc"
 meson compile -C "$checkout/build-pro"
 meson test -C "$checkout/build-pro" --print-errorlogs
+# A local upstream mirror also implies an offline build by default.
+if [[ ${RELAY_PHOTOS:-auto} == 1 || ( ${RELAY_PHOTOS:-auto} == auto && $# == 1 ) ]]; then
+    python3 "$backend/../tools/gallery.py" "$checkout/gallery"
+fi

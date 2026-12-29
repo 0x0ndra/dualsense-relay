@@ -22,6 +22,7 @@ Use a wireless DualSense on a Nintendo Switch 2 with a Raspberry Pi 5. The Pi ha
 - **Feel game feedback.** The bridge translates rumble intensity, drives the player LEDs, and generates four local trigger profiles. Tap mute to switch profiles. Adjust vibration in the dashboard while playing.
 - **Use motion controls.** Relay translates gyro and accelerometer data when a game requests motion input.
 - **Play as a Switch 2 Pro Controller.** [Native mode](docs/native.md) adds the C, GL and GR buttons, wakes the console with PS and gives each DualSense its own layout, calibration, game presets and colors. Try a layout first in the [input preview](docs/pro2.md).
+- **[Choose a design for each DualSense](docs/native.md#controller-appearance).** Switch 2 Pro mode includes 32 designs, from Midnight Black and both GTA VI finishes to DualSense Edge. The dashboard, button map and preview use the same artwork.
 - **Manage pairing privately.** Pair, select and forget devices, tune feedback and view battery status in a self-hosted dashboard. The web processes exit when idle.
 
 ## Before you install
@@ -50,6 +51,8 @@ git clone https://github.com/0x0ndra/dualsense-relay.git
 cd dualsense-relay
 ./deploy/build.sh "$PWD/build"
 ```
+
+The ZIP and Git checkout both include the [offline gallery](docs/native.md#controller-appearance). The default build also downloads 31 optional product photos from PlayStation and verifies their checksums. Set `RELAY_PHOTOS=0` before the build to skip the photos. The dashboard serves all artwork locally.
 
 The build fetches a [pinned upstream revision](backend/UPSTREAM_COMMIT), applies the patch, and runs the C tests. It does not install services. Continue with the **[installation and first pairing guide](docs/setup.md)**. The dashboard requires Tailscale Serve on the Pi and a trusted Tailscale client. A pre-paired headless setup is also documented.
 

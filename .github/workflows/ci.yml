@@ -40,7 +40,7 @@ jobs:
           export CHROME_BIN="$(command -v google-chrome)"
           node panel/test_ui.cjs
       - name: Build pinned backend and run C tests
-        run: ./deploy/build.sh "$RUNNER_TEMP/relay-build"
+        run: RELAY_PHOTOS=0 ./deploy/build.sh "$RUNNER_TEMP/relay-build"
       - name: Run C tests with address and undefined behavior sanitizers
         env:
           UBSAN_OPTIONS: halt_on_error=1
